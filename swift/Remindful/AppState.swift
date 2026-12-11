@@ -18,6 +18,8 @@ final class AppState {
 
     /// Device token waiting for the user to be signed in.
     private var pendingDeviceToken: String?
+    /// Last APNs token registered, so sign-out can tell the API to stop pushing to it.
+    private var deviceToken: String?
 
     func start() async {
         defer { isLoading = false }
@@ -51,7 +53,7 @@ final class AppState {
     }
 
     func signOut() async {
-        await API.shared.setToken(nil)
+        if user != nil { await API.shared.signOut(deviceToken: deviceToken) } else { await API.shared.setToken(nil) }
         user = nil; friends = []; inbox = []
     }
 
@@ -63,6 +65,7 @@ final class AppState {
     }
 
     func register(deviceToken: String) async {
+        self.deviceToken = deviceToken
         guard user != nil else { pendingDeviceToken = deviceToken; return }
         // Debug builds from Xcode get sandbox tokens; TestFlight / App Store builds get production tokens.
         #if DEBUG

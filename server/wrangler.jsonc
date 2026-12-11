@@ -4,6 +4,8 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
   "observability": { "enabled": true },
+  // Only the production URL: no per-version preview URLs that would expose untested code with the real data.
+  "preview_urls": false,
   "d1_databases": [
     {
       "binding": "DB",
@@ -12,6 +14,15 @@
       "database_id": "f74542ff-4028-4082-8603-e59f93ea1d4f",
       "migrations_dir": "migrations"
     }
+  ],
+  // Rate limits, counted per Cloudflare location (approximate by design).
+  "ratelimits": [
+    // Sign in: per IP address.
+    { "name": "AUTH_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
+    // Every signed-in request: per user.
+    { "name": "API_LIMITER", "namespace_id": "1002", "simple": { "limit": 120, "period": 60 } },
+    // Friend requests and thoughts (they notify someone else): per user.
+    { "name": "WRITE_LIMITER", "namespace_id": "1003", "simple": { "limit": 20, "period": 60 } }
   ],
   "vars": {
     "APNS_BUNDLE_ID": "xyz.togido.remindfulapp"

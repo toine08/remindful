@@ -14,10 +14,11 @@ All routes except `/health` and `/auth/apple` need `Authorization: Bearer <token
 
 | Method | Path | What it does |
 |---|---|---|
-| POST | `/auth/apple` | `{ identityToken, firstName?, lastName? }` from Sign in with Apple → `{ token, user }` |
+| POST | `/auth/apple` | `{ identityToken, nonce, firstName?, lastName? }` from Sign in with Apple → `{ token, user }` |
+| POST | `/auth/logout` | `{ deviceToken? }` revoke this session (and stop pushes to that device) |
 | GET / PATCH / DELETE | `/me` | Read, update (`username`, `firstName`, `lastName`) or delete the account |
 | PUT | `/devices` | `{ token, environment: "sandbox" \| "production" }` register this device for pushes |
-| DELETE | `/devices/:token` | Unregister on sign-out |
+| DELETE | `/devices` | `{ token }` unregister a device |
 | GET | `/friends` | Friends and pending requests (`outgoing` tells which side you are) |
 | POST | `/friends` | `{ username }` send a request |
 | POST | `/friends/:id/accept` | Accept a request you received |
@@ -25,6 +26,24 @@ All routes except `/health` and `/auth/apple` need `Authorization: Bearer <token
 | POST | `/thoughts` | `{ to, message? }` "je pense à toi". 403 if not friends, 429 within 10 min |
 | GET | `/notifications` | Last 100 received |
 | POST | `/notifications/read` | Mark all as read |
+
+## Security
+
+- **Sign in with Apple**: the identity token is checked against Apple's public keys (JWKS, RS256 only),
+  with `iss = https://appleid.apple.com`, `aud = APNS_BUNDLE_ID`, `exp`, an `iat` under 10 minutes old,
+  and the **nonce**: the app puts `sha256(nonce)` in the Apple request and sends the raw `nonce` to the API.
+- **Sessions**: HS256 token (90 days) with `iss`, `aud` and a session id. Each session is a row in
+  `sessions`, checked on every request, so sign-out and account deletion revoke it immediately.
+  `SESSION_SECRET` must be at least 32 characters, or every request is refused.
+- **Authorization**: every query is scoped to the signed-in user; the database itself enforces
+  "thoughts only to accepted friends" and the 10-minute cooldown.
+- **Input**: strict schemas (unknown fields refused), bounded lengths, ids checked as UUIDs, JSON only, 8 KB max body.
+  All SQL uses bound parameters.
+- **Rate limits** (Workers Rate Limiting, per Cloudflare location): sign-in 10/min per IP,
+  120 requests/min per user, 20 friend requests + thoughts/min per user. Over the limit: `429 rate_limited`.
+- **Headers**: HSTS, `nosniff`, `Cache-Control: no-store`, restrictive CSP. No CORS: only the app calls this API.
+- **Logs**: no tokens, bodies or headers; device tokens never go in URLs.
+- **Secrets**: only as Worker secrets (`wrangler secret put`), never in the repo. `preview_urls` is off.
 
 ## Why pushes never worked in release builds before
 
