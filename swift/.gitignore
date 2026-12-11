@@ -3,3 +3,4 @@ Remindful/Info.plist
 build/
 DerivedData/
 *.xcuserstate
+RemindfulWidget/Info.plist

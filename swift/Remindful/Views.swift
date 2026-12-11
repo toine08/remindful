@@ -214,6 +214,7 @@ struct HomeView: View {
                     ForEach(state.accepted) { f in
                         Button { think(of: f) } label: {
                             HStack {
+                                if f.isFavorite { Image(systemName: "star.fill").foregroundStyle(.yellow).font(.subheadline) }
                                 Text(f.displayName).font(.title3)
                                 Spacer()
                                 Text(sentTo == f.id ? "Envoyé ✓" : "💭").font(.title2)
@@ -224,6 +225,22 @@ struct HomeView: View {
                         .swipeActions {
                             Button("Retirer", role: .destructive) { Task { await state.run { try await API.shared.remove(f) } } }
                         }
+                        .swipeActions(edge: .leading) {
+                            Button { Task { await state.toggleFavorite(f) } } label: {
+                                Label(f.isFavorite ? "Retirer des favoris" : "Favori", systemImage: f.isFavorite ? "star.slash" : "star")
+                            }
+                            .tint(.yellow)
+                        }
+                        .contextMenu {
+                            Button { Task { await state.toggleFavorite(f) } } label: {
+                                Label(f.isFavorite ? "Retirer des favoris" : "Ajouter aux favoris", systemImage: f.isFavorite ? "star.slash" : "star")
+                            }
+                        }
+                    }
+                }
+                if !state.accepted.isEmpty && !state.accepted.contains(where: \.isFavorite) {
+                    Section {} footer: {
+                        Text("Glisse un ami vers la droite pour l'ajouter aux favoris ⭐ et lui envoyer une pensée depuis le widget de l'écran d'accueil.")
                     }
                 }
                 if !state.outgoing.isEmpty {

@@ -17,9 +17,11 @@ struct Friend: Codable, Identifiable, Hashable, Sendable {
     let username: String?
     let firstName: String?
     let lastName: String?
+    var favorite: Bool?
 
     var displayName: String { firstName ?? username ?? "?" }
     var isAccepted: Bool { state == "accepted" }
+    var isFavorite: Bool { favorite == true }
 }
 
 struct InboxItem: Codable, Identifiable, Sendable {
@@ -56,22 +58,23 @@ actor API {
     static let shared = API()
 
     private let base = URL(string: Bundle.main.object(forInfoDictionaryKey: "RemindfulAPIBaseURL") as! String)!
-    var token: String? = Keychain.read("session")
+    /// Read from the shared Keychain on each call: the app and the widget can sign in or out independently.
+    var token: String? { Keychain.read("session") }
 
     private let decoder: JSONDecoder = {
         let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase; return d
     }()
 
     func setToken(_ t: String?) {
-        token = t
         if let t { Keychain.save("session", t) } else { Keychain.delete("session") }
     }
 
     private func send<T: Decodable>(_ method: String, _ path: String, body: [String: Any]? = nil) async throws -> T {
         var req = URLRequest(url: base.appending(path: path))
         req.httpMethod = method
+        req.timeoutInterval = 20
         req.setValue("application/json", forHTTPHeaderField: "content-type")
-        if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "authorization") }
+        if let token = token { req.setValue("Bearer \(token)", forHTTPHeaderField: "authorization") }
         if let body { req.httpBody = try JSONSerialization.data(withJSONObject: body) }
         let (data, res) = try await URLSession.shared.data(for: req)
         let status = (res as? HTTPURLResponse)?.statusCode ?? 0
@@ -127,11 +130,15 @@ actor API {
     }
     func accept(_ f: Friend) async throws { let _: Empty = try await send("POST", "friends/\(f.friendshipId)/accept") }
     func remove(_ f: Friend) async throws { let _: Empty = try await send("DELETE", "friends/\(f.friendshipId)") }
+    func setFavorite(_ f: Friend, _ on: Bool) async throws {
+        let _: Empty = try await send("PUT", "friends/\(f.friendshipId)/favorite", body: ["favorite": on])
+    }
 
     // Thoughts
-    func think(of f: Friend, message: String? = nil) async throws {
+    func think(of f: Friend, message: String? = nil) async throws { try await think(ofId: f.id, message: message) }
+    func think(ofId id: String, message: String? = nil) async throws {
         struct R: Decodable { let id: String }
-        var body: [String: Any] = ["to": f.id]
+        var body: [String: Any] = ["to": id]
         if let message, !message.isEmpty { body["message"] = message }
         let _: R = try await send("POST", "thoughts", body: body)
     }

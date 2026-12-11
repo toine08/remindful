@@ -10,11 +10,14 @@ settings:
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: "2.0.0"
     CURRENT_PROJECT_VERSION: "1"
+    REMINDFUL_API_BASE_URL: https://remindful-api.toine-69a.workers.dev
 targets:
   Remindful:
     type: application
     platform: iOS
-    sources: [Remindful]
+    sources: [Remindful, Shared]
+    dependencies:
+      - target: RemindfulWidget
     info:
       path: Remindful/Info.plist
       properties:
@@ -30,4 +33,24 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         TARGETED_DEVICE_FAMILY: "1"
-        REMINDFUL_API_BASE_URL: https://remindful-api.toine-69a.workers.dev
+
+  # Home-screen widget: tap a favourite friend to send a thought without opening the app.
+  RemindfulWidget:
+    type: app-extension
+    platform: iOS
+    sources: [RemindfulWidget, Shared]
+    info:
+      path: RemindfulWidget/Info.plist
+      properties:
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+        RemindfulAPIBaseURL: $(REMINDFUL_API_BASE_URL)
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: xyz.togido.remindfulapp.widget
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_ENTITLEMENTS: RemindfulWidget/RemindfulWidget.entitlements
+        INFOPLIST_KEY_CFBundleDisplayName: Remindful
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES

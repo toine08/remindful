@@ -303,13 +303,14 @@ export function createApp(deps: Deps = {}) {
     const me = c.get("userId");
     const { results } = await c.env.DB.prepare(
       `select f.id as friendship_id, f.state, (f.requester = ?1) as outgoing,
+              case when f.requester = ?1 then f.requester_favorite else f.receiver_favorite end as favorite,
               u.id, u.username, u.first_name, u.last_name
        from friendships f
        join users u on u.id = case when f.requester = ?1 then f.receiver else f.requester end
        where ?1 in (f.requester, f.receiver)
        order by f.state, u.username`,
     ).bind(me).all();
-    return c.json(results.map((r) => ({ ...r, outgoing: Boolean(r.outgoing) })));
+    return c.json(results.map((r) => ({ ...r, outgoing: Boolean(r.outgoing), favorite: Boolean(r.favorite) })));
   });
 
   app.post("/friends", async (c) => {
@@ -339,6 +340,21 @@ export function createApp(deps: Deps = {}) {
       .bind(crypto.randomUUID(), me, f.requester).run();
     notify(c, f.requester, { title: "C'est fait !", body: `${displayName(await nameOf(c, me))} a accepté ta demande` },
       { type: "friend_accepted", sender_id: me });
+    return c.body(null, 204);
+  });
+
+  // Marks an accepted friend as a favourite (or not), for my side only.
+  app.put("/friends/:id/favorite", async (c) => {
+    const me = c.get("userId");
+    const { favorite } = await parse(c, z.strictObject({ favorite: z.boolean() }));
+    const v = favorite ? 1 : 0;
+    const f = await c.env.DB.prepare(
+      `update friendships set
+         requester_favorite = case when requester = ?2 then ?3 else requester_favorite end,
+         receiver_favorite  = case when receiver  = ?2 then ?3 else receiver_favorite end
+       where id = ?1 and state = 'accepted' and ?2 in (requester, receiver) returning id`,
+    ).bind(param(c, "id"), me, v).first();
+    if (!f) throw new HTTPException(404, { message: "Not found" });
     return c.body(null, 204);
   });
 

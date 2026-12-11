@@ -116,6 +116,22 @@ test("sign in, befriend, send a thought, cooldown, push routing", async () => {
   const inbox = await call("GET", "/notifications", bob.token);
   assert.deepEqual(inbox.body.map((n: any) => n.type), ["thought", "friend_request"]);
 
+  // Favourites: per side, accepted friends only, owner only, strict body.
+  const fav = `/friends/${req.body.id}/favorite`;
+  assert.equal((await call("GET", "/friends", alice.token)).body[0].favorite, false);
+  assert.equal((await call("PUT", fav, alice.token, { favorite: true })).status, 204);
+  assert.equal((await call("GET", "/friends", alice.token)).body[0].favorite, true);
+  assert.equal((await call("GET", "/friends", bob.token)).body[0].favorite, false, "bob's side is untouched");
+  assert.equal((await call("PUT", fav, carol.token, { favorite: true })).status, 404, "not carol's friendship");
+  assert.equal((await call("PUT", fav, alice.token, { favorite: "yes" })).status, 400);
+  assert.equal((await call("PUT", fav, alice.token, { favorite: true, extra: 1 })).status, 400);
+  assert.equal((await call("PUT", "/friends/not-a-uuid/favorite", alice.token, { favorite: true })).status, 404);
+  const pend = await call("POST", "/friends", carol.token, { username: "alice" });
+  assert.equal((await call("PUT", `/friends/${pend.body.id}/favorite`, carol.token, { favorite: true })).status, 404, "pending can't be favourite");
+  await call("DELETE", `/friends/${pend.body.id}`, carol.token);
+  assert.equal((await call("PUT", fav, alice.token, { favorite: false })).status, 204);
+  assert.equal((await call("GET", "/friends", alice.token)).body[0].favorite, false);
+
   assert.deepEqual((await call("GET", "/friends", carol.token)).body, []);
   assert.equal((await call("DELETE", `/friends/${req.body.id}`, carol.token)).status, 204);
   assert.equal((await call("GET", "/friends", alice.token)).body.length, 1, "carol can't remove others' friendship");
