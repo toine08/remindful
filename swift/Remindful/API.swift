@@ -42,6 +42,8 @@ enum APIError: LocalizedError {
         case .http(403, "not_friends"): "Vous n'êtes pas encore amis."
         case .http(429, "cooldown"): "Tu viens déjà d'y penser, réessaie dans quelques minutes 🙂"
         case .http(429, _): "Doucement 🙂 Réessaie dans une minute."
+        case .http(401, "invalid_code"): "Code incorrect ou expiré."
+        case .http(503, "email_unavailable"), .http(502, "email_failed"): "Impossible d'envoyer l'e-mail pour le moment."
         case .http(404, _): "Introuvable."
         case .http(409, _): "Ça existe déjà (pseudo pris ou demande déjà envoyée)."
         case .http(_, let msg): "Erreur : \(msg)"
@@ -89,6 +91,15 @@ actor API {
         if let firstName { body["firstName"] = firstName }
         if let lastName { body["lastName"] = lastName }
         let r: AuthResponse = try await send("POST", "auth/apple", body: body)
+        setToken(r.token)
+        return r.user
+    }
+    /// Asks the API to e-mail a 6-digit code. Succeeds whether or not an account exists.
+    func startEmailLogin(email: String) async throws {
+        let _: Empty = try await send("POST", "auth/email/start", body: ["email": email])
+    }
+    func verifyEmailLogin(email: String, code: String) async throws -> User {
+        let r: AuthResponse = try await send("POST", "auth/email/verify", body: ["email": email, "code": code])
         setToken(r.token)
         return r.user
     }
