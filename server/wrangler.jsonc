@@ -29,7 +29,7 @@
   "vars": {
     "APNS_BUNDLE_ID": "xyz.togido.remindfulapp",
     // Sender of login codes. Its domain must be verified with the e-mail provider.
-    "EMAIL_FROM": ""
+    "EMAIL_FROM": "Remindful <login@togido.xyz>"
   }
   // Secrets (wrangler secret put ...): SESSION_SECRET, APNS_KEY_ID, APNS_TEAM_ID, APNS_PRIVATE_KEY,
   // RESEND_API_KEY (if e-mail codes go through Resend)
