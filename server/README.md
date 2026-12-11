@@ -85,3 +85,16 @@ Set `EMAIL_FROM` in `wrangler.jsonc` (for example `Remindful <login@yourdomain>`
 Without either, `/auth/email/start` answers 503 and Sign in with Apple keeps working.
 Codes are stored only as HMAC hashes (key: `LOGIN_CODE_SECRET`, set it with `wrangler secret put`), addresses only as SHA-256.
 Each address gets at most 10 codes and 20 wrong guesses per day.
+
+## App Review demo account
+
+Apple's reviewers can't read a mailbox, so one address can sign in with a fixed code instead (no e-mail is sent):
+
+```bash
+npx wrangler secret put DEMO_EMAIL   # e.g. review@yourdomain
+npx wrangler secret put DEMO_CODE    # 6 random digits, e.g. output of: printf '%06d\n' $((RANDOM*RANDOM % 1000000))
+```
+
+Signing in with it creates (or recreates) the account `@app.review`, already friends with `@demo.friend`
+("Demo Friend"), who has just thought of it. Wrong codes count toward the same 20-a-day lockout as any address.
+Give the address and code to Apple in App Store Connect (Sign-in information), and delete both secrets to turn it off.

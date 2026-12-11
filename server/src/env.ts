@@ -16,5 +16,8 @@ export type Bindings = {
   RESEND_API_KEY?: string;
   // Key for hashing login codes. Separate from SESSION_SECRET so one leak doesn't expose the other.
   LOGIN_CODE_SECRET?: string;
+  // App Review demo account: this address signs in with this fixed 6-digit code, no e-mail sent. Both or neither.
+  DEMO_EMAIL?: string;
+  DEMO_CODE?: string;
   EMAIL?: { send(m: { from: string; to: string; subject: string; text: string; html: string }): Promise<unknown> };
 };

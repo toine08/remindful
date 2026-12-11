@@ -333,3 +333,51 @@ test("e-mail code: sign in, single use, attempts, expiry, enumeration, limits", 
     .bind(await (await import("../src/emailLogin")).emailHash("kim@example.com")).first("n");
   assert.equal(kim, 0);
 });
+
+test("App Review demo account: fixed code, no e-mail, seeded friend, recreated after deletion", async () => {
+  const demo = { email: "review@example.com", code: "246810" };
+  // Off by default: the address behaves like any other.
+  const before = mails.length;
+  await call("POST", "/auth/email/start", undefined, { email: demo.email });
+  assert.equal(mails.length, before + 1);
+  assert.equal((await call("POST", "/auth/email/verify", undefined, { email: demo.email, code: demo.code })).status, 401);
+  await env.DB.exec("delete from login_code_daily");
+
+  Object.assign(env, { DEMO_EMAIL: " Review@Example.com ", DEMO_CODE: demo.code });
+  try {
+    const n = mails.length;
+    assert.equal((await call("POST", "/auth/email/start", undefined, { email: demo.email })).status, 204);
+    assert.equal(mails.length, n, "no e-mail for the demo address");
+    assert.equal((await call("POST", "/auth/email/verify", undefined, { email: demo.email, code: otherCode(demo.code) })).status, 401);
+    // Another address can't use the demo code.
+    assert.equal((await call("POST", "/auth/email/verify", undefined, { email: "x@example.com", code: demo.code })).status, 401);
+
+    const ok = await call("POST", "/auth/email/verify", undefined, { email: "REVIEW@example.com", code: demo.code });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.user.username, "app.review");
+    const friends = await call("GET", "/friends", ok.body.token);
+    assert.deepEqual(friends.body.map((f: any) => [f.username, f.state]), [["demo.friend", "accepted"]]);
+    const inbox = await call("GET", "/notifications", ok.body.token);
+    assert.equal(inbox.body.filter((i: any) => i.type === "thought").length, 1);
+    // The reviewer can send a thought right away.
+    assert.equal((await call("POST", "/thoughts", ok.body.token, { to: friends.body[0].id })).status, 201);
+
+    // Logging in again doesn't duplicate anything.
+    const again = await call("POST", "/auth/email/verify", undefined, { email: demo.email, code: demo.code });
+    assert.equal(again.body.user.id, ok.body.user.id);
+    assert.equal((await call("GET", "/notifications", again.body.token)).body.filter((i: any) => i.type === "thought").length, 1);
+
+    // After the reviewer deletes the account, the next login recreates it with its friend.
+    assert.equal((await call("DELETE", "/me", again.body.token)).status, 204);
+    const fresh = await call("POST", "/auth/email/verify", undefined, { email: demo.email, code: demo.code });
+    assert.notEqual(fresh.body.user.id, ok.body.user.id);
+    assert.equal((await call("GET", "/friends", fresh.body.token)).body.length, 1);
+
+    // Wrong guesses still count toward the daily lockout.
+    const { emailHash, today } = await import("../src/emailLogin");
+    await env.DB.prepare("update login_code_daily set failed = 20 where email_hash = ? and day = ?").bind(await emailHash(demo.email), today()).run();
+    assert.equal((await call("POST", "/auth/email/verify", undefined, { email: demo.email, code: demo.code })).status, 401);
+  } finally {
+    Object.assign(env, { DEMO_EMAIL: undefined, DEMO_CODE: undefined });
+  }
+});
