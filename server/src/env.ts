@@ -9,4 +9,12 @@ export type Bindings = {
   AUTH_LIMITER?: RateLimit;
   API_LIMITER?: RateLimit;
   WRITE_LIMITER?: RateLimit;
+  // Per e-mail address limit for sending login codes.
+  EMAIL_LIMITER?: RateLimit;
+  // Sign in by e-mailed code. EMAIL_FROM like "Remindful <login@example.com>".
+  EMAIL_FROM?: string;
+  RESEND_API_KEY?: string;
+  // Key for hashing login codes. Separate from SESSION_SECRET so one leak doesn't expose the other.
+  LOGIN_CODE_SECRET?: string;
+  EMAIL?: { send(m: { from: string; to: string; subject: string; text: string; html: string }): Promise<unknown> };
 };

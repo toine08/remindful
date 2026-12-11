@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { Bindings } from "./env";
 import { readSession, SESSION_DAYS, signSession, verifyAppleIdentityToken } from "./auth";
 import { apnsSender, type Sender } from "./apns";
+import { CODE_TTL_MS, MAX_ATTEMPTS, MAX_FAILED_PER_DAY, MAX_SENT_PER_DAY, today, codeHash, emailHash, loginMail, mailerFor, newCode, sameHash, type Mailer } from "./emailLogin";
 import { pushToUser } from "./push";
 
 type AppEnv = { Bindings: Bindings; Variables: { userId: string; sessionId: string } };
@@ -13,6 +14,7 @@ type C = Context<AppEnv>;
 export type Deps = {
   verifyApple?: (identityToken: string, bundleId: string, rawNonce: string) => Promise<string>;
   sender?: (env: Bindings) => Sender | null;
+  mailer?: (env: Bindings) => Mailer | null;
 };
 
 type Named = { username: string | null; first_name: string | null };
@@ -32,6 +34,7 @@ const parse = async <T>(c: C, schema: z.ZodType<T>): Promise<T> => {
 const Id = z.uuid();
 const Username = z.string().trim().toLowerCase().regex(/^[a-z0-9_.]{3,24}$/);
 const Name = z.string().trim().min(1).max(50);
+const Email = z.string().trim().toLowerCase().max(254).pipe(z.email());
 const DeviceToken = z.string().regex(/^[0-9a-f]{64,200}$/i);
 const param = (c: C, name: string) => {
   const r = Id.safeParse(c.req.param(name));
@@ -47,6 +50,7 @@ const limit = async (rl: RateLimit | undefined, key: string) => {
 export function createApp(deps: Deps = {}) {
   const verifyApple = deps.verifyApple ?? verifyAppleIdentityToken;
   const makeSender = deps.sender ?? apnsSender;
+  const makeMailer = deps.mailer ?? mailerFor;
 
   /** Sends the push after the response, so the app never waits on Apple. */
   const notify = (c: C, userId: string, alert: { title: string; body: string }, data: Record<string, unknown>) =>
@@ -55,6 +59,20 @@ export function createApp(deps: Deps = {}) {
     );
   const nameOf = (c: C, id: string) =>
     c.env.DB.prepare("select username, first_name from users where id = ?").bind(id).first<Named>();
+
+  const codeSecret = (c: C) => c.env.LOGIN_CODE_SECRET ?? c.env.SESSION_SECRET;
+
+  /** Creates a revocable session row and returns its signed token. */
+  const startSession = async (c: C, userId: string) => {
+    const sessionId = crypto.randomUUID();
+    const now = Date.now();
+    await c.env.DB.batch([
+      c.env.DB.prepare("delete from sessions where user_id = ? and expires_at < ?").bind(userId, now),
+      c.env.DB.prepare("insert into sessions (id, user_id, expires_at) values (?, ?, ?)")
+        .bind(sessionId, userId, now + SESSION_DAYS * 86_400_000),
+    ]);
+    return signSession(userId, sessionId, c.env.SESSION_SECRET);
+  };
 
   const app = new Hono<AppEnv>();
 
@@ -109,14 +127,90 @@ export function createApp(deps: Deps = {}) {
          last_name  = coalesce(users.last_name, excluded.last_name)
        returning id, username, first_name, last_name`,
     ).bind(crypto.randomUUID(), sub, firstName ?? null, lastName ?? null).first<{ id: string }>();
-    const sessionId = crypto.randomUUID();
+    return c.json({ token: await startSession(c, user!.id), user });
+  });
+
+  // ---- Sign in with an e-mailed code ----
+  // Always 204 whether or not an account exists, so the endpoint can't be used to find out who uses the app.
+  app.post("/auth/email/start", async (c) => {
+    const ip = c.req.header("cf-connecting-ip") ?? "unknown";
+    await limit(c.env.AUTH_LIMITER, `auth:${ip}`);
+    const { email } = await parse(c, z.strictObject({ email: Email }));
+    const eHash = await emailHash(email);
+    await limit(c.env.EMAIL_LIMITER, `email:${eHash}`);
+    const mailer = makeMailer(c.env);
+    if (!mailer) throw new HTTPException(503, { message: "email_unavailable" });
+
     const now = Date.now();
-    await c.env.DB.batch([
-      c.env.DB.prepare("delete from sessions where user_id = ? and expires_at < ?").bind(user!.id, now),
-      c.env.DB.prepare("insert into sessions (id, user_id, expires_at) values (?, ?, ?)")
-        .bind(sessionId, user!.id, now + SESSION_DAYS * 86_400_000),
+    const day = today();
+    // Daily budget per address, counted in D1 so it holds across IPs and Cloudflare locations.
+    const [, , budget] = await c.env.DB.batch<{ sent: number }>([
+      c.env.DB.prepare("delete from login_codes where expires_at < ?").bind(now),
+      c.env.DB.prepare("delete from login_code_daily where day < ?").bind(day),
+      c.env.DB.prepare(
+        `insert into login_code_daily (email_hash, day, sent) values (?, ?, 1)
+         on conflict (email_hash, day) do update set sent = sent + 1 returning sent`,
+      ).bind(eHash, day),
     ]);
-    return c.json({ token: await signSession(user!.id, sessionId, c.env.SESSION_SECRET), user });
+    if ((budget.results[0]?.sent ?? 0) > MAX_SENT_PER_DAY) return c.body(null, 204); // silently send nothing
+
+    const code = newCode();
+    // A new request replaces any previous code for this address.
+    await c.env.DB.prepare(
+      `insert into login_codes (email_hash, code_hash, expires_at, attempts) values (?, ?, ?, 0)
+       on conflict (email_hash) do update set code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0`,
+    ).bind(eHash, await codeHash(codeSecret(c), eHash, code), now + CODE_TTL_MS).run();
+    try { await mailer(loginMail(email, code)); }
+    catch (e) {
+      console.error("mail send failed", (e as Error).message.slice(0, 100));
+      await c.env.DB.prepare("delete from login_codes where email_hash = ?").bind(eHash).run();
+      throw new HTTPException(502, { message: "email_failed" });
+    }
+    return c.body(null, 204);
+  });
+
+  app.post("/auth/email/verify", async (c) => {
+    await limit(c.env.AUTH_LIMITER, `auth:${c.req.header("cf-connecting-ip") ?? "unknown"}`);
+    const { email, code } = await parse(c, z.strictObject({ email: Email, code: z.string().regex(/^\d{6}$/) }));
+    const eHash = await emailHash(email);
+    await limit(c.env.EMAIL_LIMITER, `verify:${eHash}`);
+    const invalid = () => new HTTPException(401, { message: "invalid_code" });
+    const day = today();
+    const lockedOut = await c.env.DB.prepare("select 1 from login_code_daily where email_hash = ? and day = ? and failed >= ?")
+      .bind(eHash, day, MAX_FAILED_PER_DAY).first();
+    if (lockedOut) throw invalid();
+    const fail = async () => {
+      await c.env.DB.prepare(
+        `insert into login_code_daily (email_hash, day, failed) values (?, ?, 1)
+         on conflict (email_hash, day) do update set failed = failed + 1`,
+      ).bind(eHash, day).run();
+      return invalid();
+    };
+
+    // Count the attempt first (atomically), then check: a burst of parallel guesses can't exceed the limit.
+    const row = await c.env.DB.prepare(
+      `update login_codes set attempts = attempts + 1
+       where email_hash = ? and expires_at > ? and attempts < ?
+       returning code_hash, attempts`,
+    ).bind(eHash, Date.now(), MAX_ATTEMPTS).first<{ code_hash: string; attempts: number }>();
+    if (!row) {
+      await c.env.DB.prepare("delete from login_codes where email_hash = ?").bind(eHash).run();
+      throw await fail();
+    }
+    if (!sameHash(row.code_hash, await codeHash(codeSecret(c), eHash, code))) throw await fail();
+
+    // Single use: only the request that actually deletes the row gets a session.
+    const consumed = await c.env.DB.prepare("delete from login_codes where email_hash = ? and code_hash = ? returning 1 as ok")
+      .bind(eHash, row.code_hash).first();
+    if (!consumed) throw invalid();
+
+    const id = crypto.randomUUID();
+    const user = await c.env.DB.prepare(
+      `insert into users (id, apple_sub, email) values (?1, 'email:' || ?1, ?2)
+       on conflict (email) where email is not null do update set email = excluded.email
+       returning id, username, first_name, last_name`,
+    ).bind(id, email).first<{ id: string }>();
+    return c.json({ token: await startSession(c, user!.id), user });
   });
 
   // ---- Everything below needs a session ----

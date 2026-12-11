@@ -10,11 +10,13 @@ app's size on Cloudflare's free plan, with no server to maintain.
 
 ## Routes
 
-All routes except `/health` and `/auth/apple` need `Authorization: Bearer <token>`.
+All routes except `/health`, `/auth/apple` and `/auth/email/*` need `Authorization: Bearer <token>`.
 
 | Method | Path | What it does |
 |---|---|---|
 | POST | `/auth/apple` | `{ identityToken, nonce, firstName?, lastName? }` from Sign in with Apple → `{ token, user }` |
+| POST | `/auth/email/start` | `{ email }` e-mails a 6-digit code (always 204, so it doesn't reveal who has an account) |
+| POST | `/auth/email/verify` | `{ email, code }` → `{ token, user }`. Code valid 10 min, single use, 5 guesses |
 | POST | `/auth/logout` | `{ deviceToken? }` revoke this session (and stop pushes to that device) |
 | GET / PATCH / DELETE | `/me` | Read, update (`username`, `firstName`, `lastName`) or delete the account |
 | PUT | `/devices` | `{ token, environment: "sandbox" \| "production" }` register this device for pushes |
@@ -71,3 +73,15 @@ npm run deploy                            # applies migrations, then deploys
 cp .dev.vars.example .dev.vars && npm run dev   # local Worker + local D1
 npm test                                        # integration test on a local D1, fake Apple + fake APNs
 ```
+
+## Sign in by e-mail code
+
+Set `EMAIL_FROM` in `wrangler.jsonc` (for example `Remindful <login@yourdomain>`) and one provider:
+
+- **Resend** (free up to 3,000 e-mails a month): verify the domain in Resend, then `npx wrangler secret put RESEND_API_KEY`.
+- **Cloudflare Email Service**: onboard the domain, add `"send_email": [{ "name": "EMAIL" }]` to `wrangler.jsonc`.
+  Sending to any address needs the Workers Paid plan; the free plan only reaches your verified addresses.
+
+Without either, `/auth/email/start` answers 503 and Sign in with Apple keeps working.
+Codes are stored only as HMAC hashes (key: `LOGIN_CODE_SECRET`, set it with `wrangler secret put`), addresses only as SHA-256.
+Each address gets at most 10 codes and 20 wrong guesses per day.

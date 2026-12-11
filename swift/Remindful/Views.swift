@@ -26,6 +26,7 @@ struct SignInView: View {
     /// Fresh random value per attempt. Apple signs its SHA-256 into the identity token and the API
     /// checks it, so an intercepted token can't be replayed.
     @State private var rawNonce = ""
+    @State private var showEmail = false
 
     var body: some View {
         VStack(spacing: 24) {
@@ -45,8 +46,14 @@ struct SignInView: View {
             .signInWithAppleButtonStyle(.black)
             .frame(height: 52)
             .clipShape(.capsule)
+
+            Button { showEmail = true } label: {
+                Label("Continuer avec un e-mail", systemImage: "envelope").frame(maxWidth: .infinity).padding(.vertical, 8)
+            }
+            .buttonStyle(.glass)
         }
         .padding(32)
+        .sheet(isPresented: $showEmail) { EmailLoginView() }
     }
 
     private func handle(_ result: Result<ASAuthorization, Error>) async {
@@ -73,6 +80,76 @@ struct SignInView: View {
 
     private static func sha256(_ s: String) -> String {
         SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+// MARK: - E-mail code
+
+struct EmailLoginView: View {
+    @Environment(AppState.self) private var state
+    @Environment(\.dismiss) private var dismiss
+    @State private var email = ""
+    @State private var code = ""
+    @State private var codeSent = false
+    @State private var busy = false
+    @State private var errorText: String?
+    @FocusState private var focused: Bool
+
+    private var emailValid: Bool { email.wholeMatch(of: /[^@\s]+@[^@\s]+\.[^@\s]+/) != nil }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                if !codeSent {
+                    Text("On t'envoie un code à 6 chiffres.").foregroundStyle(.secondary)
+                    TextField("toi@exemple.com", text: $email)
+                        .keyboardType(.emailAddress).textContentType(.emailAddress)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .font(.title3).padding().background(.quaternary, in: .rect(cornerRadius: 16))
+                        .focused($focused)
+                    Button { Task { await sendCode() } } label: {
+                        Text("Recevoir un code").frame(maxWidth: .infinity).padding(.vertical, 8)
+                    }
+                    .buttonStyle(.glassProminent).disabled(!emailValid || busy)
+                } else {
+                    Text("Code envoyé à \(email). Il expire dans 10 minutes.").foregroundStyle(.secondary)
+                    TextField("123456", text: $code)
+                        .keyboardType(.numberPad).textContentType(.oneTimeCode)
+                        .font(.system(.largeTitle, design: .monospaced)).multilineTextAlignment(.center)
+                        .padding().background(.quaternary, in: .rect(cornerRadius: 16))
+                        .focused($focused)
+                        .onChange(of: code) { _, v in
+                            code = String(v.filter(\.isNumber).prefix(6))
+                            if code.count == 6 { Task { await verify() } }
+                        }
+                    Button("Renvoyer un code") { Task { await sendCode() } }.disabled(busy)
+                }
+                if let errorText { Text(errorText).foregroundStyle(.red).font(.callout) }
+                Spacer()
+            }
+            .padding(24)
+            .navigationTitle("Connexion par e-mail")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } } }
+            .onAppear { focused = true }
+        }
+    }
+
+    private func sendCode() async {
+        busy = true; errorText = nil; defer { busy = false }
+        do {
+            try await API.shared.startEmailLogin(email: email.trimmingCharacters(in: .whitespaces).lowercased())
+            code = ""; codeSent = true; focused = true
+        } catch { errorText = error.localizedDescription }
+    }
+
+    private func verify() async {
+        busy = true; errorText = nil; defer { busy = false }
+        do {
+            let user = try await API.shared.verifyEmailLogin(email: email.trimmingCharacters(in: .whitespaces).lowercased(), code: code)
+            dismiss()
+            await state.signedIn(user)
+        } catch { code = ""; errorText = error.localizedDescription }
     }
 }
 
