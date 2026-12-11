@@ -1,29 +1,24 @@
-node_modules/
-.expo/
-dist/
-npm-debug.*
-*.jks
+# macOS
+.DS_Store
+
+# Secrets: never commit keys, certificates or env files
 *.p8
 *.p12
 *.key
 *.mobileprovision
-*.orig.*
-web-build/
-eas.json
-app.json
-supabase/
-
-
-
-# macOS
-.DS_Store
-
 *.env
-.env.local
-.env.example
-ios
-android
-*.ipa
+.env*
+!.env.example
+.dev.vars
 
-test
-AccountTest1!
+# Node / Wrangler (server/)
+node_modules/
+.wrangler/
+
+# Xcode (swift/)
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+DerivedData/
+build/
+*.ipa
