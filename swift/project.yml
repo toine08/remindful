@@ -9,8 +9,8 @@ settings:
   base:
     DEVELOPMENT_TEAM: LFRJX9R6B7
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "2.0.0"
-    # Old React Native app shipped 1.0.1 (build 4). Bump CURRENT_PROJECT_VERSION for every upload.
+    MARKETING_VERSION: "1.0.1"
+    # Never released; the old React Native app uploaded up to 1.0.1 build 4. Bump CURRENT_PROJECT_VERSION for every upload.
     CURRENT_PROJECT_VERSION: "5"
     REMINDFUL_API_BASE_URL: https://remindful-api.toine-69a.workers.dev
 targets:
