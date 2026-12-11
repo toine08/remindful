@@ -11,7 +11,10 @@ npm-debug.*
 web-build/
 eas.json
 app.json
-supabase/
+supabase/.temp/
+supabase/.branches/
+supabase/**/.env*
+supabase/functions/sendNotif/
 
 
 
