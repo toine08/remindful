@@ -1,6 +1,7 @@
 # Generate the Xcode project with: brew install xcodegen && xcodegen
 name: Remindful
 options:
+  developmentLanguage: fr
   bundleIdPrefix: xyz.togido
   deploymentTarget:
     iOS: "26.0"
