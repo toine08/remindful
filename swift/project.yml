@@ -10,7 +10,8 @@ settings:
     DEVELOPMENT_TEAM: LFRJX9R6B7
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: "2.0.0"
-    CURRENT_PROJECT_VERSION: "1"
+    # Old React Native app shipped 1.0.1 (build 4). Bump CURRENT_PROJECT_VERSION for every upload.
+    CURRENT_PROJECT_VERSION: "5"
     REMINDFUL_API_BASE_URL: https://remindful-api.toine-69a.workers.dev
 targets:
   Remindful:
@@ -22,7 +23,11 @@ targets:
     info:
       path: Remindful/Info.plist
       properties:
+        # XcodeGen writes 1.0 / 1 into Info.plist unless told otherwise: use the build settings above.
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UIBackgroundModes: [remote-notification]
+        ITSAppUsesNonExemptEncryption: false
         RemindfulAPIBaseURL: $(REMINDFUL_API_BASE_URL)
         UIAppFonts: [BricolageGrotesque-Regular.ttf, BricolageGrotesque-SemiBold.ttf, BricolageGrotesque-ExtraBold.ttf]
     settings:
@@ -45,6 +50,9 @@ targets:
     info:
       path: RemindfulWidget/Info.plist
       properties:
+        # XcodeGen writes 1.0 / 1 into Info.plist unless told otherwise: use the build settings above.
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
         RemindfulAPIBaseURL: $(REMINDFUL_API_BASE_URL)
