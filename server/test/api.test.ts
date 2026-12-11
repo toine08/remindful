@@ -106,15 +106,48 @@ test("sign in, befriend, send a thought, cooldown, push routing", async () => {
   assert.equal((await call("POST", "/thoughts", alice.token, { to: bob.id })).status, 201);
   assert.deepEqual(pushes.map((p) => p.env).sort(), ["production", "sandbox"]);
   assert.equal(pushes[0].payload.aps.alert.body, "alice pense à toi 💭");
+  pushes.length = 0;
   const left = await env.DB.prepare("select count(*) as n from device_tokens where user_id = ?").bind(bob.id).first("n");
   assert.equal(left, 1, "dead token removed");
 
   assert.equal((await call("POST", "/thoughts", alice.token, { to: bob.id })).status, 429);
   assert.equal((await call("POST", "/thoughts", alice.token, { to: carol.id })).status, 403);
+  // Nicknames: alice calls bob "Bobby"; only she sees it, in her list, her inbox and her pushes.
+  const nick = `/friends/${req.body.id}/nickname`;
+  assert.equal((await call("PUT", nick, alice.token, { nickname: "  Bobby " })).status, 204);
   assert.equal((await call("POST", "/thoughts", bob.token, { to: alice.id, message: "coucou" })).status, 201);
+  assert.equal(pushes.at(-1)?.payload.aps.alert.title, "Bobby", "push uses alice's nickname for bob");
+  assert.equal((await call("GET", "/friends", alice.token)).body[0].nickname, "Bobby");
+  assert.equal((await call("GET", "/friends", bob.token)).body[0].nickname, null, "bob's side is untouched");
+  assert.equal((await call("GET", "/notifications", alice.token)).body[0].sender_nickname, "Bobby");
+  assert.equal((await call("GET", "/notifications", bob.token)).body[0].sender_nickname, null);
+  assert.equal((await call("PUT", nick, carol.token, { nickname: "x" })).status, 404, "not carol's friendship");
+  assert.equal((await call("PUT", nick, alice.token, { nickname: "a".repeat(41) })).status, 400);
+  assert.equal((await call("PUT", nick, alice.token, { nickname: "a\nb" })).status, 400);
+  assert.equal((await call("PUT", nick, alice.token, { nickname: 3 })).status, 400);
+  assert.equal((await call("PUT", nick, alice.token, { nickname: "x", extra: 1 })).status, 400);
+  assert.equal((await call("PUT", nick, alice.token, { nickname: "" })).status, 204, "empty clears");
+  assert.equal((await call("GET", "/friends", alice.token)).body[0].nickname, null);
+  assert.equal((await call("PUT", nick, alice.token, { nickname: null })).status, 204);
 
   const inbox = await call("GET", "/notifications", bob.token);
   assert.deepEqual(inbox.body.map((n: any) => n.type), ["thought", "friend_request"]);
+
+  // Favourites: per side, accepted friends only, owner only, strict body.
+  const fav = `/friends/${req.body.id}/favorite`;
+  assert.equal((await call("GET", "/friends", alice.token)).body[0].favorite, false);
+  assert.equal((await call("PUT", fav, alice.token, { favorite: true })).status, 204);
+  assert.equal((await call("GET", "/friends", alice.token)).body[0].favorite, true);
+  assert.equal((await call("GET", "/friends", bob.token)).body[0].favorite, false, "bob's side is untouched");
+  assert.equal((await call("PUT", fav, carol.token, { favorite: true })).status, 404, "not carol's friendship");
+  assert.equal((await call("PUT", fav, alice.token, { favorite: "yes" })).status, 400);
+  assert.equal((await call("PUT", fav, alice.token, { favorite: true, extra: 1 })).status, 400);
+  assert.equal((await call("PUT", "/friends/not-a-uuid/favorite", alice.token, { favorite: true })).status, 404);
+  const pend = await call("POST", "/friends", carol.token, { username: "alice" });
+  assert.equal((await call("PUT", `/friends/${pend.body.id}/favorite`, carol.token, { favorite: true })).status, 404, "pending can't be favourite");
+  await call("DELETE", `/friends/${pend.body.id}`, carol.token);
+  assert.equal((await call("PUT", fav, alice.token, { favorite: false })).status, 204);
+  assert.equal((await call("GET", "/friends", alice.token)).body[0].favorite, false);
 
   assert.deepEqual((await call("GET", "/friends", carol.token)).body, []);
   assert.equal((await call("DELETE", `/friends/${req.body.id}`, carol.token)).status, 204);

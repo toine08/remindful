@@ -19,3 +19,13 @@ The API URL is set in `project.yml` (`REMINDFUL_API_BASE_URL`). Run on a real iP
 
 In the Apple Developer portal, the App ID `xyz.togido.remindfulapp` needs the
 **Push Notifications** and **Sign in with Apple** capabilities (Xcode's automatic signing usually adds them).
+
+## Widget
+
+`RemindfulWidget/` is a home-screen widget (small, medium, large) showing favourite friends:
+a tap sends "je pense à toi" right away, without opening the app (interactive widget, App Intents).
+Mark a friend as favourite in the app by swiping right on them (or long press).
+
+App and widget share the App Group `group.xyz.togido.remindfulapp`: the session token lives in that
+Keychain access group, and the favourites list in its UserDefaults (`Shared/WidgetStore.swift`).
+Automatic signing registers the App Group and the widget's App ID (`xyz.togido.remindfulapp.widget`).
