@@ -30,4 +30,4 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         TARGETED_DEVICE_FAMILY: "1"
-        REMINDFUL_API_BASE_URL: https://remindful-api.REPLACE_ME.workers.dev
+        REMINDFUL_API_BASE_URL: https://remindful-api.toine-69a.workers.dev

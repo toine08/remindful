@@ -11,7 +11,7 @@ cd swift && xcodegen          # generates Remindful.xcodeproj from project.yml
 open Remindful.xcodeproj
 ```
 
-Set `REMINDFUL_API_BASE_URL` in `project.yml` to the Worker URL, then run on a real iPhone
+The API URL is set in `project.yml` (`REMINDFUL_API_BASE_URL`). Run on a real iPhone
 (push notifications don't work in the simulator).
 
 - Run from Xcode (Debug) → token registered as **sandbox**.
