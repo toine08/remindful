@@ -18,8 +18,12 @@ struct Friend: Codable, Identifiable, Hashable, Sendable {
     let firstName: String?
     let lastName: String?
     var favorite: Bool?
+    /// My private name for this friend, if I gave one.
+    var nickname: String?
 
-    var displayName: String { firstName ?? username ?? "?" }
+    var displayName: String { nickname ?? firstName ?? username ?? "?" }
+    /// Their own name, ignoring my nickname.
+    var realName: String { firstName ?? username ?? "?" }
     var isAccepted: Bool { state == "accepted" }
     var isFavorite: Bool { favorite == true }
 }
@@ -32,8 +36,9 @@ struct InboxItem: Codable, Identifiable, Sendable {
     let senderId: String
     let senderUsername: String?
     let senderFirstName: String?
+    let senderNickname: String?
 
-    var senderName: String { senderFirstName ?? senderUsername ?? "?" }
+    var senderName: String { senderNickname ?? senderFirstName ?? senderUsername ?? "?" }
     var date: Date { Date(timeIntervalSince1970: sentAt / 1000) }
 }
 
@@ -132,6 +137,10 @@ actor API {
     func remove(_ f: Friend) async throws { let _: Empty = try await send("DELETE", "friends/\(f.friendshipId)") }
     func setFavorite(_ f: Friend, _ on: Bool) async throws {
         let _: Empty = try await send("PUT", "friends/\(f.friendshipId)/favorite", body: ["favorite": on])
+    }
+    /// Sets my private nickname for a friend; nil or "" goes back to their own name.
+    func setNickname(_ f: Friend, _ nickname: String?) async throws {
+        let _: Empty = try await send("PUT", "friends/\(f.friendshipId)/nickname", body: ["nickname": nickname.map { $0 as Any } ?? NSNull()])
     }
 
     // Thoughts

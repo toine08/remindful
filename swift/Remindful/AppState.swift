@@ -59,6 +59,13 @@ final class AppState {
         await run { try await API.shared.setFavorite(f, on) }
     }
 
+    func rename(_ f: Friend, to nickname: String?) async {
+        let v = nickname?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clean = (v?.isEmpty ?? true) ? nil : v
+        if let i = friends.firstIndex(of: f) { friends[i].nickname = clean; syncWidget() }
+        await run { try await API.shared.setNickname(f, clean) }
+    }
+
     /// Hands the favourites to the widget, and reloads it only if they changed.
     private func syncWidget() {
         let favs = friends.filter { $0.isAccepted && $0.isFavorite }.map { FavoriteFriend(id: $0.id, name: $0.displayName) }

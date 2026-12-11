@@ -271,6 +271,7 @@ struct HomeView: View {
     @Environment(AppState.self) private var state
     @State private var showAdd = false
     @State private var showInbox = false
+    @State private var renaming: Friend?
     @State private var sentTo: String?
     @State private var sendCount = 0
 
@@ -310,7 +311,7 @@ struct HomeView: View {
                                 ForEach(others) { friendRow($0) }
                             }
                             if favorites.isEmpty {
-                                Text("Appuie longuement sur un proche pour l'ajouter aux favoris et lui envoyer une pensée depuis le widget.")
+                                Text("Appuie longuement sur un proche pour le renommer, ou l'ajouter aux favoris et lui envoyer une pensée depuis le widget.")
                                     .font(.halo(13)).foregroundStyle(Halo.secondary).padding(.horizontal, 6)
                             }
                         }
@@ -339,6 +340,7 @@ struct HomeView: View {
         .sensoryFeedback(.success, trigger: sendCount)
         .sheet(isPresented: $showAdd) { AddFriendView() }
         .sheet(isPresented: $showInbox) { InboxView() }
+        .sheet(item: $renaming) { RenameFriendView(friend: $0) }
     }
 
     private var header: some View {
@@ -429,6 +431,7 @@ struct HomeView: View {
             Button { Task { await state.toggleFavorite(f) } } label: {
                 Label(f.isFavorite ? "Retirer des favoris" : "Ajouter aux favoris", systemImage: f.isFavorite ? "star.slash" : "star")
             }
+            Button("Renommer", systemImage: "pencil") { renaming = f }
             Button("Retirer de mes proches", systemImage: "person.badge.minus", role: .destructive) {
                 Task { await state.run { try await API.shared.remove(f) } }
             }
@@ -438,6 +441,7 @@ struct HomeView: View {
     private func subtitle(for f: Friend, sent: Bool) -> Text {
         if sent { return Text("Pensée envoyée") }
         if let d = lastReceived[f.id] { return Text("A pensé à toi \(d, format: .relative(presentation: .named))") }
+        if f.nickname != nil { return Text("\(f.realName) · @\(f.username ?? "")") }
         return Text("@\(f.username ?? "")")
     }
 
@@ -543,6 +547,55 @@ struct AddFriendView: View {
         guard !name.isEmpty else { return }
         dismiss()
         Task { await state.run { try await API.shared.requestFriend(username: name) } }
+    }
+}
+
+// MARK: - Rename friend
+
+struct RenameFriendView: View {
+    @Environment(AppState.self) private var state
+    @Environment(\.dismiss) private var dismiss
+    let friend: Friend
+    @State private var name = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                HaloAvatar(id: friend.id, name: name.isEmpty ? friend.realName : name)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Renommer").font(.halo(26, .heavy, relativeTo: .title))
+                    Text("\(friend.realName) · @\(friend.username ?? "")").font(.halo(13)).foregroundStyle(Halo.secondary)
+                }
+            }
+            TextField(friend.realName, text: $name)
+                .font(.halo(20))
+                .modifier(HaloField())
+                .focused($focused)
+                .onChange(of: name) { _, v in if v.count > 40 { name = String(v.prefix(40)) } }
+                .onSubmit(save)
+            Text("Toi seul vois ce nom, dans l'app, le widget et les notifications.")
+                .font(.halo(13)).foregroundStyle(Halo.secondary)
+            Button("Enregistrer", action: save).buttonStyle(HaloPrimaryButtonStyle())
+            if friend.nickname != nil {
+                Button("Revenir à « \(friend.realName) »") { name = ""; save() }
+                    .font(.halo(15, .semibold)).foregroundStyle(Halo.lilac)
+                    .frame(maxWidth: .infinity)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(24)
+        .foregroundStyle(Halo.text)
+        .presentationDetents([.height(friend.nickname != nil ? 380 : 340)])
+        .presentationBackground { HaloBackground(intensity: 0.5, animated: false) }
+        .preferredColorScheme(.dark)
+        .onAppear { name = friend.nickname ?? ""; focused = true }
+    }
+
+    private func save() {
+        let f = friend, n = name
+        dismiss()
+        Task { await state.rename(f, to: n) }
     }
 }
 

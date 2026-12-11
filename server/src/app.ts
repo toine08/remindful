@@ -304,6 +304,7 @@ export function createApp(deps: Deps = {}) {
     const { results } = await c.env.DB.prepare(
       `select f.id as friendship_id, f.state, (f.requester = ?1) as outgoing,
               case when f.requester = ?1 then f.requester_favorite else f.receiver_favorite end as favorite,
+              case when f.requester = ?1 then f.requester_nickname else f.receiver_nickname end as nickname,
               u.id, u.username, u.first_name, u.last_name
        from friendships f
        join users u on u.id = case when f.requester = ?1 then f.receiver else f.requester end
@@ -358,6 +359,24 @@ export function createApp(deps: Deps = {}) {
     return c.body(null, 204);
   });
 
+  // Gives a friend a personal nickname, seen only by me (null or "" clears it).
+  app.put("/friends/:id/nickname", async (c) => {
+    const me = c.get("userId");
+    const { nickname } = await parse(c, z.strictObject({
+      // No control characters: it shows up on my lock screen in pushes.
+      nickname: z.string().trim().max(40).regex(/^[^\p{Cc}]*$/u).nullable(),
+    }));
+    const v = nickname || null;
+    const f = await c.env.DB.prepare(
+      `update friendships set
+         requester_nickname = case when requester = ?2 then ?3 else requester_nickname end,
+         receiver_nickname  = case when receiver  = ?2 then ?3 else receiver_nickname end
+       where id = ?1 and state = 'accepted' and ?2 in (requester, receiver) returning id`,
+    ).bind(param(c, "id"), me, v).first();
+    if (!f) throw new HTTPException(404, { message: "Not found" });
+    return c.body(null, 204);
+  });
+
   // Declines a request, cancels one I sent, or removes a friend.
   app.delete("/friends/:id", async (c) => {
     const me = c.get("userId");
@@ -377,7 +396,12 @@ export function createApp(deps: Deps = {}) {
     const n = await c.env.DB.prepare(
       "insert into notifications (id, sender_id, receiver_id, type, body) values (?, ?, ?, 'thought', ?) returning id, sent_at",
     ).bind(crypto.randomUUID(), me, to, message || null).first<{ id: string }>();
-    const name = displayName(await nameOf(c, me));
+    // The receiver sees me under the nickname they gave me, if any.
+    const nick = await c.env.DB.prepare(
+      `select case when requester = ?2 then requester_nickname else receiver_nickname end as nickname
+       from friendships where state = 'accepted' and ((requester = ?1 and receiver = ?2) or (requester = ?2 and receiver = ?1))`,
+    ).bind(me, to).first<{ nickname: string | null }>();
+    const name = nick?.nickname || displayName(await nameOf(c, me));
     notify(c, to, { title: name, body: message || `${name} pense à toi 💭` },
       { type: "thought", sender_id: me, notification_id: n!.id });
     return c.json(n, 201);
@@ -386,8 +410,11 @@ export function createApp(deps: Deps = {}) {
   app.get("/notifications", async (c) => {
     const { results } = await c.env.DB.prepare(
       `select n.id, n.type, n.body, n.sent_at, n.read_at,
-              u.id as sender_id, u.username as sender_username, u.first_name as sender_first_name
+              u.id as sender_id, u.username as sender_username, u.first_name as sender_first_name,
+              case when f.requester = n.receiver_id then f.requester_nickname else f.receiver_nickname end as sender_nickname
        from notifications n join users u on u.id = n.sender_id
+       left join friendships f on (f.requester = n.receiver_id and f.receiver = n.sender_id)
+                               or (f.requester = n.sender_id and f.receiver = n.receiver_id)
        where n.receiver_id = ? order by n.sent_at desc limit 100`,
     ).bind(c.get("userId")).all();
     return c.json(results);
