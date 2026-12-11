@@ -8,6 +8,7 @@ import { readSession, SESSION_DAYS, signSession, verifyAppleIdentityToken } from
 import { apnsSender, type Sender } from "./apns";
 import { CODE_TTL_MS, mailLang, MAX_ATTEMPTS, MAX_FAILED_PER_DAY, MAX_SENT_PER_DAY, today, codeHash, emailHash, loginMail, mailerFor, newCode, sameHash, type Mailer } from "./emailLogin";
 import { pushToUser, type Alert } from "./push";
+import { demoAccount, seedDemo } from "./demo";
 
 type AppEnv = { Bindings: Bindings; Variables: { userId: string; sessionId: string } };
 type C = Context<AppEnv>;
@@ -138,6 +139,7 @@ export function createApp(deps: Deps = {}) {
     const { email } = await parse(c, z.strictObject({ email: Email }));
     const eHash = await emailHash(email);
     await limit(c.env.EMAIL_LIMITER, `email:${eHash}`);
+    if (demoAccount(c.env)?.email === email) return c.body(null, 204); // fixed code, nothing to send
     const mailer = makeMailer(c.env);
     if (!mailer) throw new HTTPException(503, { message: "email_unavailable" });
 
@@ -186,6 +188,14 @@ export function createApp(deps: Deps = {}) {
       ).bind(eHash, day).run();
       return invalid();
     };
+
+    const demo = demoAccount(c.env);
+    if (demo?.email === email) {
+      if (!sameHash(code, demo.code)) throw await fail();
+      const userId = await seedDemo(c.env.DB, email);
+      const user = await c.env.DB.prepare("select id, username, first_name, last_name from users where id = ?").bind(userId).first();
+      return c.json({ token: await startSession(c, userId), user });
+    }
 
     // Count the attempt first (atomically), then check: a burst of parallel guesses can't exceed the limit.
     const row = await c.env.DB.prepare(
