@@ -102,6 +102,6 @@ final class AppState {
         let environment = "production"
         #endif
         do { try await API.shared.registerDevice(token: deviceToken, environment: environment); pendingDeviceToken = nil }
-        catch { self.error = "Notifications : \(error.localizedDescription)" }
+        catch { self.error = String(localized: "Notifications : \(error.localizedDescription)") }
     }
 }

@@ -107,7 +107,7 @@ struct FavoritesWidgetView: View {
         return stride(from: 0, to: shown.count, by: columns).map { Array(shown[$0..<min($0 + columns, shown.count)]) }
     }
 
-    private func message(_ text: String, systemImage: String) -> some View {
+    private func message(_ text: LocalizedStringKey, systemImage: String) -> some View {
         VStack(spacing: 8) {
             Image(systemName: systemImage).font(.title2).foregroundStyle(Halo.lilac).widgetAccentable()
             Text(text).font(.halo(13)).multilineTextAlignment(.center).foregroundStyle(Halo.text.opacity(0.85))
@@ -140,7 +140,7 @@ struct FriendButton: View {
                     .contentTransition(.symbolEffect(.replace))
                 }
                 .frame(width: compact ? 42 : 50, height: compact ? 42 : 50)
-                Text(label).font(.halo(11, .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                label.font(.halo(11, .semibold)).lineLimit(1).minimumScaleFactor(0.8)
                     .foregroundStyle(status == nil ? Halo.text : Halo.coralSoft)
             }
             .frame(maxWidth: .infinity)
@@ -149,19 +149,19 @@ struct FriendButton: View {
         .accessibilityLabel(Text("Penser à \(friend.name)"))
     }
 
-    private var label: String {
+    private var label: Text {
         switch status?.kind {
-        case .sent: "Envoyé"
-        case .cooldown: "Patiente"
-        case .failed: "Réessaie"
-        case nil: friend.name
+        case .sent: Text("Envoyé")
+        case .cooldown: Text("Patiente")
+        case .failed: Text("Réessaie")
+        case nil: Text(verbatim: friend.name)
         }
     }
 }
 
 extension FavoriteFriend {
     static let samples = [
-        FavoriteFriend(id: "1", name: "Maman"), FavoriteFriend(id: "2", name: "Léa"),
+        FavoriteFriend(id: "1", name: String(localized: "Maman")), FavoriteFriend(id: "2", name: "Léa"),
         FavoriteFriend(id: "3", name: "Hugo"), FavoriteFriend(id: "4", name: "Sam"),
     ]
 }

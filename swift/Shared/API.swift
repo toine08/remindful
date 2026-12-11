@@ -46,14 +46,14 @@ enum APIError: LocalizedError {
     case http(Int, String)
     var errorDescription: String? {
         switch self {
-        case .http(403, "not_friends"): "Vous n'êtes pas encore amis."
-        case .http(429, "cooldown"): "Tu viens déjà d'y penser, réessaie dans quelques minutes 🙂"
-        case .http(429, _): "Doucement 🙂 Réessaie dans une minute."
-        case .http(401, "invalid_code"): "Code incorrect ou expiré."
-        case .http(503, "email_unavailable"), .http(502, "email_failed"): "Impossible d'envoyer l'e-mail pour le moment."
-        case .http(404, _): "Introuvable."
-        case .http(409, _): "Ça existe déjà (pseudo pris ou demande déjà envoyée)."
-        case .http(_, let msg): "Erreur : \(msg)"
+        case .http(403, "not_friends"): String(localized: "Vous n'êtes pas encore amis.")
+        case .http(429, "cooldown"): String(localized: "Tu viens déjà d'y penser, réessaie dans quelques minutes 🙂")
+        case .http(429, _): String(localized: "Doucement 🙂 Réessaie dans une minute.")
+        case .http(401, "invalid_code"): String(localized: "Code incorrect ou expiré.")
+        case .http(503, "email_unavailable"), .http(502, "email_failed"): String(localized: "Impossible d'envoyer l'e-mail pour le moment.")
+        case .http(404, _): String(localized: "Introuvable.")
+        case .http(409, _): String(localized: "Ça existe déjà (pseudo pris ou demande déjà envoyée).")
+        case .http(_, let msg): String(localized: "Erreur : \(msg)")
         }
     }
 }
@@ -79,6 +79,8 @@ actor API {
         req.httpMethod = method
         req.timeoutInterval = 20
         req.setValue("application/json", forHTTPHeaderField: "content-type")
+        // The language the app is shown in ("fr" or "en"), so server texts such as the login e-mail match it.
+        req.setValue(Bundle.main.preferredLocalizations.first ?? "fr", forHTTPHeaderField: "accept-language")
         if let token = token { req.setValue("Bearer \(token)", forHTTPHeaderField: "authorization") }
         if let body { req.httpBody = try JSONSerialization.data(withJSONObject: body) }
         let (data, res) = try await URLSession.shared.data(for: req)

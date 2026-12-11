@@ -27,7 +27,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     func application(_ app: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        Task { @MainActor in AppState.shared.error = "Notifications indisponibles : \(error.localizedDescription)" }
+        Task { @MainActor in AppState.shared.error = String(localized: "Notifications indisponibles : \(error.localizedDescription)") }
     }
 
     // Show the banner even when the app is open, and refresh the lists.
