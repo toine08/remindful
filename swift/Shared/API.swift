@@ -46,14 +46,14 @@ enum APIError: LocalizedError {
     case http(Int, String)
     var errorDescription: String? {
         switch self {
-        case .http(403, "not_friends"): "Vous n'êtes pas encore amis."
-        case .http(429, "cooldown"): "Tu viens déjà d'y penser, réessaie dans quelques minutes 🙂"
-        case .http(429, _): "Doucement 🙂 Réessaie dans une minute."
-        case .http(401, "invalid_code"): "Code incorrect ou expiré."
-        case .http(503, "email_unavailable"), .http(502, "email_failed"): "Impossible d'envoyer l'e-mail pour le moment."
-        case .http(404, _): "Introuvable."
-        case .http(409, _): "Ça existe déjà (pseudo pris ou demande déjà envoyée)."
-        case .http(_, let msg): "Erreur : \(msg)"
+        case .http(403, "not_friends"): String(localized: "Vous n'êtes pas encore amis.")
+        case .http(429, "cooldown"): String(localized: "Tu viens déjà d'y penser, réessaie dans quelques minutes 🙂")
+        case .http(429, _): String(localized: "Doucement 🙂 Réessaie dans une minute.")
+        case .http(401, "invalid_code"): String(localized: "Code incorrect ou expiré.")
+        case .http(503, "email_unavailable"), .http(502, "email_failed"): String(localized: "Impossible d'envoyer l'e-mail pour le moment.")
+        case .http(404, _): String(localized: "Introuvable.")
+        case .http(409, _): String(localized: "Ça existe déjà (pseudo pris ou demande déjà envoyée).")
+        case .http(_, let msg): String(localized: "Erreur : \(msg)")
         }
     }
 }
@@ -103,8 +103,10 @@ actor API {
         return r.user
     }
     /// Asks the API to e-mail a 6-digit code. Succeeds whether or not an account exists.
+    /// Sends the language the app is shown in, so the e-mail matches it.
     func startEmailLogin(email: String) async throws {
-        let _: Empty = try await send("POST", "auth/email/start", body: ["email": email])
+        let locale = Bundle.main.preferredLocalizations.first ?? "fr"
+        let _: Empty = try await send("POST", "auth/email/start", body: ["email": email, "locale": locale])
     }
     func verifyEmailLogin(email: String, code: String) async throws -> User {
         let r: AuthResponse = try await send("POST", "auth/email/verify", body: ["email": email, "code": code])

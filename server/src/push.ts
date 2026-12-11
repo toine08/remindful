@@ -1,11 +1,25 @@
 import type { ApnsEnvironment, Sender } from "./apns";
 
+/**
+ * APNs alert. `title`/`body` are the French text; the `*-loc-key` fields let the receiving iPhone
+ * show it in its own language from the app's Localizable strings (the keys are the French text,
+ * so an app build without the key still shows French).
+ */
+export type Alert = {
+  title: string;
+  body: string;
+  "title-loc-key"?: string;
+  "title-loc-args"?: string[];
+  "loc-key"?: string;
+  "loc-args"?: string[];
+};
+
 /** Pushes to every device of a user, and forgets tokens Apple says are dead. */
 export async function pushToUser(
   db: D1Database,
   send: Sender | null,
   userId: string,
-  alert: { title: string; body: string },
+  alert: Alert,
   data: Record<string, unknown>,
 ) {
   if (!send) return;

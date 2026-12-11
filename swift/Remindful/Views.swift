@@ -43,7 +43,7 @@ struct HaloPrimaryButtonStyle: ButtonStyle {
 
 /// Frosted capsule: secondary actions.
 struct HaloGlassLabel: View {
-    let title: String
+    let title: LocalizedStringKey
     var systemImage: String?
 
     var body: some View {
@@ -68,10 +68,11 @@ struct HaloField: ViewModifier {
 }
 
 struct SectionLabel: View {
-    let title: String
-    init(_ title: String) { self.title = title }
+    let title: LocalizedStringKey
+    init(_ title: LocalizedStringKey) { self.title = title }
     var body: some View {
-        Text(title.uppercased())
+        Text(title)
+            .textCase(.uppercase)
             .font(.halo(12, .semibold, relativeTo: .caption))
             .tracking(1.4)
             .foregroundStyle(Halo.secondary)
@@ -96,7 +97,7 @@ struct SignInView: View {
                 .frame(width: 42, height: 42)
                 .frame(width: 92, height: 92)
                 .glassEffect(.regular, in: .rect(cornerRadius: 30))
-            Text("remindful")
+            Text(verbatim: "remindful")
                 .font(.halo(44, .heavy, relativeTo: .largeTitle))
                 .tracking(-1.2)
                 .padding(.top, 28)
@@ -194,7 +195,7 @@ struct EmailLoginView: View {
                     .disabled(!emailValid || busy)
             } else {
                 Text("Code envoyé à \(email). Il expire dans 10 minutes.").font(.halo(16)).foregroundStyle(Halo.secondary)
-                TextField("123456", text: $code)
+                TextField(text: $code, prompt: Text(verbatim: "123456")) { EmptyView() }
                     .keyboardType(.numberPad).textContentType(.oneTimeCode)
                     .font(.system(size: 34, weight: .semibold, design: .monospaced))
                     .multilineTextAlignment(.center)
@@ -307,7 +308,7 @@ struct HomeView: View {
                                 ForEach(favorites) { friendRow($0) }
                             }
                             if !others.isEmpty {
-                                SectionLabel(favorites.isEmpty ? "Tes proches" : "Les autres")
+                                if favorites.isEmpty { SectionLabel("Tes proches") } else { SectionLabel("Les autres") }
                                 ForEach(others) { friendRow($0) }
                             }
                             if favorites.isEmpty {
@@ -354,7 +355,7 @@ struct HomeView: View {
             .glassEffect(.regular.interactive(), in: .circle)
             .accessibilityLabel("Reçus")
             Menu {
-                Text("@\(state.user?.username ?? "")")
+                Text(verbatim: "@\(state.user?.username ?? "")")
                 Button("Se déconnecter") { Task { await state.signOut() } }
                 Button("Supprimer mon compte", role: .destructive) {
                     Task { await state.run { try await API.shared.deleteAccount() }; await state.signOut() }
@@ -382,7 +383,7 @@ struct HomeView: View {
             Spacer(minLength: 4)
             if let friend {
                 Button { think(of: friend) } label: {
-                    Text(sentTo == friend.id ? "Envoyé" : "Moi aussi")
+                    (sentTo == friend.id ? Text("Envoyé") : Text("Moi aussi"))
                         .font(.halo(14, .semibold)).foregroundStyle(Halo.ink)
                         .padding(.horizontal, 14).frame(height: 38)
                         .background(Halo.text, in: .capsule)
@@ -426,10 +427,11 @@ struct HomeView: View {
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
         .overlay { if sent { RoundedRectangle(cornerRadius: 24).strokeBorder(Halo.coral.opacity(0.6)) } }
         .animation(.spring(duration: 0.35), value: sent)
-        .accessibilityLabel(sent ? "Pensée envoyée à \(f.displayName)" : "Penser à \(f.displayName)")
+        .accessibilityLabel(sent ? Text("Pensée envoyée à \(f.displayName)") : Text("Penser à \(f.displayName)"))
         .contextMenu {
             Button { Task { await state.toggleFavorite(f) } } label: {
-                Label(f.isFavorite ? "Retirer des favoris" : "Ajouter aux favoris", systemImage: f.isFavorite ? "star.slash" : "star")
+                if f.isFavorite { Label("Retirer des favoris", systemImage: "star.slash") }
+                else { Label("Ajouter aux favoris", systemImage: "star") }
             }
             Button("Renommer", systemImage: "pencil") { renaming = f }
             Button("Retirer de mes proches", systemImage: "person.badge.minus", role: .destructive) {
@@ -441,8 +443,8 @@ struct HomeView: View {
     private func subtitle(for f: Friend, sent: Bool) -> Text {
         if sent { return Text("Pensée envoyée") }
         if let d = lastReceived[f.id] { return Text("A pensé à toi \(d, format: .relative(presentation: .named))") }
-        if f.nickname != nil { return Text("\(f.realName) · @\(f.username ?? "")") }
-        return Text("@\(f.username ?? "")")
+        if f.nickname != nil { return Text(verbatim: "\(f.realName) · @\(f.username ?? "")") }
+        return Text(verbatim: "@\(f.username ?? "")")
     }
 
     private func requestRow(_ f: Friend) -> some View {
@@ -565,7 +567,7 @@ struct RenameFriendView: View {
                 HaloAvatar(id: friend.id, name: name.isEmpty ? friend.realName : name)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Renommer").font(.halo(26, .heavy, relativeTo: .title))
-                    Text("\(friend.realName) · @\(friend.username ?? "")").font(.halo(13)).foregroundStyle(Halo.secondary)
+                    Text(verbatim: "\(friend.realName) · @\(friend.username ?? "")").font(.halo(13)).foregroundStyle(Halo.secondary)
                 }
             }
             TextField(friend.realName, text: $name)
@@ -635,9 +637,9 @@ struct InboxView: View {
 
     private func text(for i: InboxItem) -> String {
         switch i.type {
-        case "friend_request": "\(i.senderName) veut t'ajouter"
-        case "friend_accepted": "\(i.senderName) a accepté ta demande"
-        default: i.body.map { "\(i.senderName) : \($0)" } ?? "\(i.senderName) pense à toi"
+        case "friend_request": String(localized: "\(i.senderName) veut t'ajouter")
+        case "friend_accepted": String(localized: "\(i.senderName) a accepté ta demande")
+        default: i.body.map { String(localized: "\(i.senderName) : \($0)") } ?? String(localized: "\(i.senderName) pense à toi")
         }
     }
 }

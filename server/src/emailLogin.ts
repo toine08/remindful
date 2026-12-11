@@ -37,15 +37,36 @@ export function sameHash(a: string, b: string): boolean {
   return diff === 0;
 }
 
-export function loginMail(to: string, code: string): Mail {
+export type MailLang = "fr" | "en";
+
+/** "en" when the app (or the Accept-Language header) asks for English, French otherwise, like the app. */
+export function mailLang(locale: string | undefined): MailLang {
+  return locale?.trim().toLowerCase().startsWith("en") ? "en" : "fr";
+}
+
+const LOGIN_TEXT = {
+  fr: {
+    subject: (c: string) => `${c} est ton code Remindful`,
+    intro: "Ton code de connexion Remindful :",
+    outro: "Il expire dans 10 minutes. Si tu n'as rien demandé, ignore cet e-mail.",
+  },
+  en: {
+    subject: (c: string) => `${c} is your Remindful code`,
+    intro: "Your Remindful sign-in code:",
+    outro: "It expires in 10 minutes. If you didn't ask for it, you can ignore this email.",
+  },
+};
+
+export function loginMail(to: string, code: string, lang: MailLang = "fr"): Mail {
   const spaced = `${code.slice(0, 3)} ${code.slice(3)}`;
+  const t = LOGIN_TEXT[lang];
   return {
     to,
-    subject: `${spaced} est ton code Remindful`,
-    text: `Ton code de connexion Remindful : ${spaced}\n\nIl expire dans 10 minutes. Si tu n'as rien demandé, ignore cet e-mail.`,
-    html: `<p>Ton code de connexion Remindful :</p>
+    subject: t.subject(spaced),
+    text: `${t.intro} ${spaced}\n\n${t.outro}`,
+    html: `<p>${t.intro}</p>
 <p style="font-size:32px;font-weight:700;letter-spacing:6px;font-family:-apple-system,Helvetica,sans-serif">${spaced}</p>
-<p style="color:#666">Il expire dans 10 minutes. Si tu n'as rien demandé, ignore cet e-mail.</p>`,
+<p style="color:#666">${t.outro}</p>`,
   };
 }
 

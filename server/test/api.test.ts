@@ -106,6 +106,8 @@ test("sign in, befriend, send a thought, cooldown, push routing", async () => {
   assert.equal((await call("POST", "/thoughts", alice.token, { to: bob.id })).status, 201);
   assert.deepEqual(pushes.map((p) => p.env).sort(), ["production", "sandbox"]);
   assert.equal(pushes[0].payload.aps.alert.body, "alice pense à toi 💭");
+  assert.equal(pushes[0].payload.aps.alert["loc-key"], "%@ pense à toi 💭", "receiver's iPhone picks the language");
+  assert.deepEqual(pushes[0].payload.aps.alert["loc-args"], ["alice"]);
   pushes.length = 0;
   const left = await env.DB.prepare("select count(*) as n from device_tokens where user_id = ?").bind(bob.id).first("n");
   assert.equal(left, 1, "dead token removed");
@@ -117,6 +119,8 @@ test("sign in, befriend, send a thought, cooldown, push routing", async () => {
   assert.equal((await call("PUT", nick, alice.token, { nickname: "  Bobby " })).status, 204);
   assert.equal((await call("POST", "/thoughts", bob.token, { to: alice.id, message: "coucou" })).status, 201);
   assert.equal(pushes.at(-1)?.payload.aps.alert.title, "Bobby", "push uses alice's nickname for bob");
+  assert.equal(pushes.at(-1)?.payload.aps.alert.body, "coucou");
+  assert.equal(pushes.at(-1)?.payload.aps.alert["loc-key"], undefined, "a written message is never translated");
   assert.equal((await call("GET", "/friends", alice.token)).body[0].nickname, "Bobby");
   assert.equal((await call("GET", "/friends", bob.token)).body[0].nickname, null, "bob's side is untouched");
   assert.equal((await call("GET", "/notifications", alice.token)).body[0].sender_nickname, "Bobby");
@@ -243,6 +247,10 @@ test("e-mail code: sign in, single use, attempts, expiry, enumeration, limits", 
   // Start always answers 204, and normalises the address.
   assert.equal((await call("POST", "/auth/email/start", undefined, { email: "  Dana@Example.com " })).status, 204);
   assert.equal(mails.at(-1)!.to, "dana@example.com");
+  assert.match(mails.at(-1)!.subject, /est ton code Remindful$/, "French by default");
+  assert.equal((await call("POST", "/auth/email/start", undefined, { email: "dana@example.com", locale: "en" })).status, 204);
+  assert.match(mails.at(-1)!.subject, /is your Remindful code$/, "English when the app is in English");
+  assert.equal(codeIn("dana@example.com").length, 6);
   assert.equal((await call("POST", "/auth/email/start", undefined, { email: "not-an-email" })).status, 400);
   assert.equal((await call("POST", "/auth/email/start", undefined, { email: "a@b.co", extra: 1 })).status, 400);
   const stored = await env.DB.prepare("select * from login_codes").all();

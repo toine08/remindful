@@ -6,8 +6,8 @@ import { z } from "zod";
 import type { Bindings } from "./env";
 import { readSession, SESSION_DAYS, signSession, verifyAppleIdentityToken } from "./auth";
 import { apnsSender, type Sender } from "./apns";
-import { CODE_TTL_MS, MAX_ATTEMPTS, MAX_FAILED_PER_DAY, MAX_SENT_PER_DAY, today, codeHash, emailHash, loginMail, mailerFor, newCode, sameHash, type Mailer } from "./emailLogin";
-import { pushToUser } from "./push";
+import { CODE_TTL_MS, mailLang, MAX_ATTEMPTS, MAX_FAILED_PER_DAY, MAX_SENT_PER_DAY, today, codeHash, emailHash, loginMail, mailerFor, newCode, sameHash, type Mailer } from "./emailLogin";
+import { pushToUser, type Alert } from "./push";
 
 type AppEnv = { Bindings: Bindings; Variables: { userId: string; sessionId: string } };
 type C = Context<AppEnv>;
@@ -53,7 +53,7 @@ export function createApp(deps: Deps = {}) {
   const makeMailer = deps.mailer ?? mailerFor;
 
   /** Sends the push after the response, so the app never waits on Apple. */
-  const notify = (c: C, userId: string, alert: { title: string; body: string }, data: Record<string, unknown>) =>
+  const notify = (c: C, userId: string, alert: Alert, data: Record<string, unknown>) =>
     c.executionCtx.waitUntil(
       pushToUser(c.env.DB, makeSender(c.env), userId, alert, data).catch((e) => console.error("push error", e)),
     );
@@ -135,7 +135,7 @@ export function createApp(deps: Deps = {}) {
   app.post("/auth/email/start", async (c) => {
     const ip = c.req.header("cf-connecting-ip") ?? "unknown";
     await limit(c.env.AUTH_LIMITER, `auth:${ip}`);
-    const { email } = await parse(c, z.strictObject({ email: Email }));
+    const { email, locale } = await parse(c, z.strictObject({ email: Email, locale: z.string().max(35).optional() }));
     const eHash = await emailHash(email);
     await limit(c.env.EMAIL_LIMITER, `email:${eHash}`);
     const mailer = makeMailer(c.env);
@@ -160,7 +160,7 @@ export function createApp(deps: Deps = {}) {
       `insert into login_codes (email_hash, code_hash, expires_at, attempts) values (?, ?, ?, 0)
        on conflict (email_hash) do update set code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0`,
     ).bind(eHash, await codeHash(codeSecret(c), eHash, code), now + CODE_TTL_MS).run();
-    try { await mailer(loginMail(email, code)); }
+    try { await mailer(loginMail(email, code, mailLang(locale ?? c.req.header("accept-language")))); }
     catch (e) {
       console.error("mail send failed", (e as Error).message.slice(0, 100));
       await c.env.DB.prepare("delete from login_codes where email_hash = ?").bind(eHash).run();
@@ -326,7 +326,11 @@ export function createApp(deps: Deps = {}) {
       c.env.DB.prepare("insert into notifications (id, sender_id, receiver_id, type) values (?, ?, ?, 'friend_request')")
         .bind(crypto.randomUUID(), me, other.id),
     ]);
-    notify(c, other.id, { title: "Nouvelle demande d'ami", body: `${displayName(await nameOf(c, me))} veut t'ajouter` },
+    const requester = displayName(await nameOf(c, me));
+    notify(c, other.id, {
+      title: "Nouvelle demande d'ami", body: `${requester} veut t'ajouter`,
+      "title-loc-key": "Nouvelle demande d'ami", "loc-key": "%@ veut t'ajouter", "loc-args": [requester],
+    },
       { type: "friend_request", sender_id: me });
     return c.json({ id, state: "pending" }, 201);
   });
@@ -339,7 +343,11 @@ export function createApp(deps: Deps = {}) {
     if (!f) throw new HTTPException(404, { message: "No pending request" });
     await c.env.DB.prepare("insert into notifications (id, sender_id, receiver_id, type) values (?, ?, ?, 'friend_accepted')")
       .bind(crypto.randomUUID(), me, f.requester).run();
-    notify(c, f.requester, { title: "C'est fait !", body: `${displayName(await nameOf(c, me))} a accepté ta demande` },
+    const accepter = displayName(await nameOf(c, me));
+    notify(c, f.requester, {
+      title: "C'est fait !", body: `${accepter} a accepté ta demande`,
+      "title-loc-key": "C'est fait !", "loc-key": "%@ a accepté ta demande", "loc-args": [accepter],
+    },
       { type: "friend_accepted", sender_id: me });
     return c.body(null, 204);
   });
@@ -402,7 +410,9 @@ export function createApp(deps: Deps = {}) {
        from friendships where state = 'accepted' and ((requester = ?1 and receiver = ?2) or (requester = ?2 and receiver = ?1))`,
     ).bind(me, to).first<{ nickname: string | null }>();
     const name = nick?.nickname || displayName(await nameOf(c, me));
-    notify(c, to, { title: name, body: message || `${name} pense à toi 💭` },
+    // A written message is shown as is; the default text follows the receiver's language.
+    notify(c, to, message ? { title: name, body: message }
+      : { title: name, body: `${name} pense à toi 💭`, "loc-key": "%@ pense à toi 💭", "loc-args": [name] },
       { type: "thought", sender_id: me, notification_id: n!.id });
     return c.json(n, 201);
   });
