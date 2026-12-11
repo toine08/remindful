@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { Bindings } from "./env";
 import { readSession, SESSION_DAYS, signSession, verifyAppleIdentityToken } from "./auth";
 import { apnsSender, type Sender } from "./apns";
-import { CODE_TTL_MS, MAX_ATTEMPTS, codeHash, emailHash, loginMail, mailerFor, newCode, sameHash, type Mailer } from "./emailLogin";
+import { CODE_TTL_MS, MAX_ATTEMPTS, MAX_FAILED_PER_DAY, MAX_SENT_PER_DAY, today, codeHash, emailHash, loginMail, mailerFor, newCode, sameHash, type Mailer } from "./emailLogin";
 import { pushToUser } from "./push";
 
 type AppEnv = { Bindings: Bindings; Variables: { userId: string; sessionId: string } };
@@ -59,6 +59,8 @@ export function createApp(deps: Deps = {}) {
     );
   const nameOf = (c: C, id: string) =>
     c.env.DB.prepare("select username, first_name from users where id = ?").bind(id).first<Named>();
+
+  const codeSecret = (c: C) => c.env.LOGIN_CODE_SECRET ?? c.env.SESSION_SECRET;
 
   /** Creates a revocable session row and returns its signed token. */
   const startSession = async (c: C, userId: string) => {
@@ -139,12 +141,25 @@ export function createApp(deps: Deps = {}) {
     const mailer = makeMailer(c.env);
     if (!mailer) throw new HTTPException(503, { message: "email_unavailable" });
 
+    const now = Date.now();
+    const day = today();
+    // Daily budget per address, counted in D1 so it holds across IPs and Cloudflare locations.
+    const [, , budget] = await c.env.DB.batch<{ sent: number }>([
+      c.env.DB.prepare("delete from login_codes where expires_at < ?").bind(now),
+      c.env.DB.prepare("delete from login_code_daily where day < ?").bind(day),
+      c.env.DB.prepare(
+        `insert into login_code_daily (email_hash, day, sent) values (?, ?, 1)
+         on conflict (email_hash, day) do update set sent = sent + 1 returning sent`,
+      ).bind(eHash, day),
+    ]);
+    if ((budget.results[0]?.sent ?? 0) > MAX_SENT_PER_DAY) return c.body(null, 204); // silently send nothing
+
     const code = newCode();
     // A new request replaces any previous code for this address.
     await c.env.DB.prepare(
       `insert into login_codes (email_hash, code_hash, expires_at, attempts) values (?, ?, ?, 0)
        on conflict (email_hash) do update set code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0`,
-    ).bind(eHash, await codeHash(c.env.SESSION_SECRET, eHash, code), Date.now() + CODE_TTL_MS).run();
+    ).bind(eHash, await codeHash(codeSecret(c), eHash, code), now + CODE_TTL_MS).run();
     try { await mailer(loginMail(email, code)); }
     catch (e) {
       console.error("mail send failed", (e as Error).message.slice(0, 100));
@@ -160,6 +175,17 @@ export function createApp(deps: Deps = {}) {
     const eHash = await emailHash(email);
     await limit(c.env.EMAIL_LIMITER, `verify:${eHash}`);
     const invalid = () => new HTTPException(401, { message: "invalid_code" });
+    const day = today();
+    const lockedOut = await c.env.DB.prepare("select 1 from login_code_daily where email_hash = ? and day = ? and failed >= ?")
+      .bind(eHash, day, MAX_FAILED_PER_DAY).first();
+    if (lockedOut) throw invalid();
+    const fail = async () => {
+      await c.env.DB.prepare(
+        `insert into login_code_daily (email_hash, day, failed) values (?, ?, 1)
+         on conflict (email_hash, day) do update set failed = failed + 1`,
+      ).bind(eHash, day).run();
+      return invalid();
+    };
 
     // Count the attempt first (atomically), then check: a burst of parallel guesses can't exceed the limit.
     const row = await c.env.DB.prepare(
@@ -169,9 +195,9 @@ export function createApp(deps: Deps = {}) {
     ).bind(eHash, Date.now(), MAX_ATTEMPTS).first<{ code_hash: string; attempts: number }>();
     if (!row) {
       await c.env.DB.prepare("delete from login_codes where email_hash = ?").bind(eHash).run();
-      throw invalid();
+      throw await fail();
     }
-    if (!sameHash(row.code_hash, await codeHash(c.env.SESSION_SECRET, eHash, code))) throw invalid();
+    if (!sameHash(row.code_hash, await codeHash(codeSecret(c), eHash, code))) throw await fail();
 
     // Single use: only the request that actually deletes the row gets a session.
     const consumed = await c.env.DB.prepare("delete from login_codes where email_hash = ? and code_hash = ? returning 1 as ok")

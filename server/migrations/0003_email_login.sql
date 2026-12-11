@@ -14,3 +14,13 @@ create table login_codes (
   expires_at  integer not null,
   attempts    integer not null default 0
 );
+
+-- Daily budget per address (the Workers rate limiters are per minute and per location):
+-- at most 10 codes sent and 20 wrong guesses per address per UTC day.
+create table login_code_daily (
+  email_hash  text not null,
+  day         text not null,             -- YYYY-MM-DD (UTC)
+  sent        integer not null default 0,
+  failed      integer not null default 0,
+  primary key (email_hash, day)
+);

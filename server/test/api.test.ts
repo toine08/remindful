@@ -68,8 +68,9 @@ before(async () => {
     AUTH_LIMITER: authLimiter,
     API_LIMITER: fakeLimiter(1000),
     WRITE_LIMITER: writeLimiter,
+    EMAIL_LIMITER: fakeLimiter(1000),
   };
-  for (const t of ["notifications", "friendships", "device_tokens", "sessions", "login_codes", "users"]) await env.DB.exec(`delete from ${t}`);
+  for (const t of ["notifications", "friendships", "device_tokens", "sessions", "login_codes", "login_code_daily", "users"]) await env.DB.exec(`delete from ${t}`);
 });
 after(() => proxy.dispose());
 
@@ -258,9 +259,30 @@ test("e-mail code: sign in, single use, attempts, expiry, enumeration, limits", 
   assert.equal((await call("POST", "/auth/email/verify", undefined, { email: "ivy@example.com", code: codeIn("hal@example.com") })).status, 401);
 
   // Rate limit per address.
+  const emailLimiter = env.EMAIL_LIMITER;
   env.EMAIL_LIMITER = fakeLimiter(0);
   assert.equal((await call("POST", "/auth/email/start", undefined, { email: "jo@example.com" })).status, 429);
-  env.EMAIL_LIMITER = undefined;
+  env.EMAIL_LIMITER = emailLimiter;
+
+  // Daily budget per address: after 10 codes, start still answers 204 but sends nothing.
+  const { emailHash, today } = await import("../src/emailLogin");
+  const lou = await emailHash("lou@example.com");
+  await env.DB.prepare("insert into login_code_daily (email_hash, day, sent) values (?, ?, 10)").bind(lou, today()).run();
+  const before = mails.length;
+  assert.equal((await call("POST", "/auth/email/start", undefined, { email: "lou@example.com" })).status, 204);
+  assert.equal(mails.length, before, "no e-mail past the daily budget");
+
+  // After 20 wrong guesses in a day, even the right code is refused.
+  await call("POST", "/auth/email/start", undefined, { email: "max@example.com" });
+  const mc = codeIn("max@example.com");
+  await env.DB.prepare("insert into login_code_daily (email_hash, day, failed) values (?, ?, 20) on conflict do update set failed = 20")
+    .bind(await emailHash("max@example.com"), today()).run();
+  assert.equal((await call("POST", "/auth/email/verify", undefined, { email: "max@example.com", code: mc })).status, 401);
+
+  // Expired codes are purged on the next request.
+  await env.DB.prepare("insert into login_codes (email_hash, code_hash, expires_at) values ('old', 'x', 1)").run();
+  await call("POST", "/auth/email/start", undefined, { email: "ned@example.com" });
+  assert.equal(await env.DB.prepare("select count(*) as n from login_codes where email_hash = 'old'").first("n"), 0);
 
   // Provider failure: no dangling code, clear error.
   mailFails = true;

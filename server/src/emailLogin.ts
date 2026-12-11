@@ -4,6 +4,9 @@ import { sha256Hex } from "./auth";
 
 export const CODE_TTL_MS = 10 * 60_000;
 export const MAX_ATTEMPTS = 5;
+export const MAX_SENT_PER_DAY = 10;
+export const MAX_FAILED_PER_DAY = 20;
+export const today = () => new Date().toISOString().slice(0, 10);
 
 export type Mail = { to: string; subject: string; text: string; html: string };
 export type Mailer = (mail: Mail) => Promise<void>;
@@ -18,9 +21,9 @@ export function newCode(): string {
 
 export const emailHash = (email: string) => sha256Hex(`email:${email}`);
 
-/** HMAC-SHA256(secret, "login-code:" + emailHash + ":" + code), hex. Domain-separated from session tokens. */
+/** HMAC-SHA256(secret, "login-code:" + emailHash + ":" + code), hex. Uses LOGIN_CODE_SECRET (falls back to SESSION_SECRET). */
 export async function codeHash(secret: string, eHash: string, code: string): Promise<string> {
-  if (!secret || secret.length < 32) throw new Error("SESSION_SECRET missing or too short");
+  if (!secret || secret.length < 32) throw new Error("LOGIN_CODE_SECRET missing or too short");
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`login-code:${eHash}:${code}`));
   return [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
