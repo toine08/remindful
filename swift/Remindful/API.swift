@@ -1,0 +1,120 @@
+import Foundation
+
+struct User: Codable, Equatable, Sendable {
+    let id: String
+    var username: String?
+    var firstName: String?
+    var lastName: String?
+
+    var displayName: String { firstName ?? username ?? "?" }
+}
+
+struct Friend: Codable, Identifiable, Hashable, Sendable {
+    let friendshipId: String
+    let state: String          // "pending" | "accepted"
+    let outgoing: Bool         // true if I sent the request
+    let id: String
+    let username: String?
+    let firstName: String?
+    let lastName: String?
+
+    var displayName: String { firstName ?? username ?? "?" }
+    var isAccepted: Bool { state == "accepted" }
+}
+
+struct InboxItem: Codable, Identifiable, Sendable {
+    let id: String
+    let type: String
+    let body: String?
+    let sentAt: Double
+    let senderId: String
+    let senderUsername: String?
+    let senderFirstName: String?
+
+    var senderName: String { senderFirstName ?? senderUsername ?? "?" }
+    var date: Date { Date(timeIntervalSince1970: sentAt / 1000) }
+}
+
+enum APIError: LocalizedError {
+    case http(Int, String)
+    var errorDescription: String? {
+        switch self {
+        case .http(403, "not_friends"): "Vous n'êtes pas encore amis."
+        case .http(429, _): "Tu viens déjà d'y penser, réessaie dans quelques minutes 🙂"
+        case .http(404, _): "Introuvable."
+        case .http(409, _): "Ça existe déjà (pseudo pris ou demande déjà envoyée)."
+        case .http(_, let msg): "Erreur : \(msg)"
+        }
+    }
+}
+
+/// Talks to the Remindful Worker. Base URL comes from Info.plist (RemindfulAPIBaseURL).
+actor API {
+    static let shared = API()
+
+    private let base = URL(string: Bundle.main.object(forInfoDictionaryKey: "RemindfulAPIBaseURL") as! String)!
+    var token: String? = Keychain.read("session")
+
+    private let decoder: JSONDecoder = {
+        let d = JSONDecoder(); d.keyDecodingStrategy = .convertFromSnakeCase; return d
+    }()
+
+    func setToken(_ t: String?) {
+        token = t
+        if let t { Keychain.save("session", t) } else { Keychain.delete("session") }
+    }
+
+    private func send<T: Decodable>(_ method: String, _ path: String, body: [String: Any]? = nil) async throws -> T {
+        var req = URLRequest(url: base.appending(path: path))
+        req.httpMethod = method
+        req.setValue("application/json", forHTTPHeaderField: "content-type")
+        if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "authorization") }
+        if let body { req.httpBody = try JSONSerialization.data(withJSONObject: body) }
+        let (data, res) = try await URLSession.shared.data(for: req)
+        let status = (res as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
+            throw APIError.http(status, msg ?? "HTTP \(status)")
+        }
+        if T.self == Empty.self { return Empty() as! T }
+        return try decoder.decode(T.self, from: data)
+    }
+    struct Empty: Decodable {}
+
+    // Auth
+    struct AuthResponse: Decodable { let token: String; let user: User }
+    func signInWithApple(identityToken: String, firstName: String?, lastName: String?) async throws -> User {
+        var body: [String: Any] = ["identityToken": identityToken]
+        if let firstName { body["firstName"] = firstName }
+        if let lastName { body["lastName"] = lastName }
+        let r: AuthResponse = try await send("POST", "auth/apple", body: body)
+        setToken(r.token)
+        return r.user
+    }
+    func me() async throws -> User { try await send("GET", "me") }
+    func setUsername(_ u: String) async throws -> User { try await send("PATCH", "me", body: ["username": u]) }
+    func deleteAccount() async throws { let _: Empty = try await send("DELETE", "me"); setToken(nil) }
+
+    // Push
+    func registerDevice(token: String, environment: String) async throws {
+        let _: Empty = try await send("PUT", "devices", body: ["token": token, "environment": environment])
+    }
+
+    // Friends
+    func friends() async throws -> [Friend] { try await send("GET", "friends") }
+    func requestFriend(username: String) async throws {
+        struct R: Decodable { let id: String }
+        let _: R = try await send("POST", "friends", body: ["username": username])
+    }
+    func accept(_ f: Friend) async throws { let _: Empty = try await send("POST", "friends/\(f.friendshipId)/accept") }
+    func remove(_ f: Friend) async throws { let _: Empty = try await send("DELETE", "friends/\(f.friendshipId)") }
+
+    // Thoughts
+    func think(of f: Friend, message: String? = nil) async throws {
+        struct R: Decodable { let id: String }
+        var body: [String: Any] = ["to": f.id]
+        if let message, !message.isEmpty { body["message"] = message }
+        let _: R = try await send("POST", "thoughts", body: body)
+    }
+    func inbox() async throws -> [InboxItem] { try await send("GET", "notifications") }
+}

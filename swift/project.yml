@@ -1,0 +1,33 @@
+# Generate the Xcode project with: brew install xcodegen && xcodegen
+name: Remindful
+options:
+  bundleIdPrefix: xyz.togido
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    DEVELOPMENT_TEAM: LFRJX9R6B7
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "2.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Remindful:
+    type: application
+    platform: iOS
+    sources: [Remindful]
+    info:
+      path: Remindful/Info.plist
+      properties:
+        UIBackgroundModes: [remote-notification]
+        RemindfulAPIBaseURL: $(REMINDFUL_API_BASE_URL)
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: xyz.togido.remindfulapp
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_ENTITLEMENTS: Remindful/Remindful.entitlements
+        INFOPLIST_KEY_CFBundleDisplayName: Remindful
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        TARGETED_DEVICE_FAMILY: "1"
+        REMINDFUL_API_BASE_URL: https://remindful-api.REPLACE_ME.workers.dev

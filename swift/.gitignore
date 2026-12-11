@@ -1,0 +1,5 @@
+Remindful.xcodeproj/
+Remindful/Info.plist
+build/
+DerivedData/
+*.xcuserstate
