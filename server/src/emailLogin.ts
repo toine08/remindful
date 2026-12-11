@@ -39,7 +39,7 @@ export function sameHash(a: string, b: string): boolean {
 
 export type MailLang = "fr" | "en";
 
-/** "en" when the app (or the Accept-Language header) asks for English, French otherwise, like the app. */
+/** "en" when the Accept-Language header (set by the app to its own language) starts with English, French otherwise, like the app. */
 export function mailLang(locale: string | undefined): MailLang {
   return locale?.trim().toLowerCase().startsWith("en") ? "en" : "fr";
 }

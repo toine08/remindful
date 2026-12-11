@@ -248,7 +248,7 @@ test("e-mail code: sign in, single use, attempts, expiry, enumeration, limits", 
   assert.equal((await call("POST", "/auth/email/start", undefined, { email: "  Dana@Example.com " })).status, 204);
   assert.equal(mails.at(-1)!.to, "dana@example.com");
   assert.match(mails.at(-1)!.subject, /est ton code Remindful$/, "French by default");
-  assert.equal((await call("POST", "/auth/email/start", undefined, { email: "dana@example.com", locale: "en" })).status, 204);
+  assert.equal((await call("POST", "/auth/email/start", undefined, { email: "dana@example.com" }, undefined, { "accept-language": "en" })).status, 204);
   assert.match(mails.at(-1)!.subject, /is your Remindful code$/, "English when the app is in English");
   assert.equal(codeIn("dana@example.com").length, 6);
   assert.equal((await call("POST", "/auth/email/start", undefined, { email: "not-an-email" })).status, 400);

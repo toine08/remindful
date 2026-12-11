@@ -79,6 +79,8 @@ actor API {
         req.httpMethod = method
         req.timeoutInterval = 20
         req.setValue("application/json", forHTTPHeaderField: "content-type")
+        // The language the app is shown in ("fr" or "en"), so server texts such as the login e-mail match it.
+        req.setValue(Bundle.main.preferredLocalizations.first ?? "fr", forHTTPHeaderField: "accept-language")
         if let token = token { req.setValue("Bearer \(token)", forHTTPHeaderField: "authorization") }
         if let body { req.httpBody = try JSONSerialization.data(withJSONObject: body) }
         let (data, res) = try await URLSession.shared.data(for: req)
@@ -103,10 +105,8 @@ actor API {
         return r.user
     }
     /// Asks the API to e-mail a 6-digit code. Succeeds whether or not an account exists.
-    /// Sends the language the app is shown in, so the e-mail matches it.
     func startEmailLogin(email: String) async throws {
-        let locale = Bundle.main.preferredLocalizations.first ?? "fr"
-        let _: Empty = try await send("POST", "auth/email/start", body: ["email": email, "locale": locale])
+        let _: Empty = try await send("POST", "auth/email/start", body: ["email": email])
     }
     func verifyEmailLogin(email: String, code: String) async throws -> User {
         let r: AuthResponse = try await send("POST", "auth/email/verify", body: ["email": email, "code": code])

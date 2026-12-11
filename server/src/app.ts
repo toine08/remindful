@@ -135,7 +135,7 @@ export function createApp(deps: Deps = {}) {
   app.post("/auth/email/start", async (c) => {
     const ip = c.req.header("cf-connecting-ip") ?? "unknown";
     await limit(c.env.AUTH_LIMITER, `auth:${ip}`);
-    const { email, locale } = await parse(c, z.strictObject({ email: Email, locale: z.string().max(35).optional() }));
+    const { email } = await parse(c, z.strictObject({ email: Email }));
     const eHash = await emailHash(email);
     await limit(c.env.EMAIL_LIMITER, `email:${eHash}`);
     const mailer = makeMailer(c.env);
@@ -160,7 +160,7 @@ export function createApp(deps: Deps = {}) {
       `insert into login_codes (email_hash, code_hash, expires_at, attempts) values (?, ?, ?, 0)
        on conflict (email_hash) do update set code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0`,
     ).bind(eHash, await codeHash(codeSecret(c), eHash, code), now + CODE_TTL_MS).run();
-    try { await mailer(loginMail(email, code, mailLang(locale ?? c.req.header("accept-language")))); }
+    try { await mailer(loginMail(email, code, mailLang(c.req.header("accept-language")))); }
     catch (e) {
       console.error("mail send failed", (e as Error).message.slice(0, 100));
       await c.env.DB.prepare("delete from login_codes where email_hash = ?").bind(eHash).run();
