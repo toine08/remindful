@@ -54,7 +54,7 @@ struct FavoritesWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: WidgetStore.kind, provider: FavoritesProvider()) { entry in
             FavoritesWidgetView(entry: entry)
-                .containerBackground(for: .widget) { Color(.systemBackground) }
+                .containerBackground(for: .widget) { HaloWidgetBackground() }
         }
         .configurationDisplayName("Favoris")
         .description("Touche un ami pour lui dire que tu penses à lui, sans ouvrir l'app.")
@@ -80,13 +80,15 @@ struct FavoritesWidgetView: View {
         if !entry.signedIn {
             message("Connecte-toi dans Remindful", systemImage: "person.crop.circle")
         } else if entry.favorites.isEmpty {
-            message("Ajoute des favoris ⭐ dans l'app", systemImage: "star")
+            message("Ajoute des favoris dans l'app", systemImage: "star")
         } else {
             VStack(alignment: .leading, spacing: family == .systemSmall ? 6 : 10) {
                 if family != .systemSmall {
-                    Label("Penser à…", systemImage: "bubble.left.and.text.bubble.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                    HStack {
+                        Text("Penser à…").font(.halo(13, .semibold)).foregroundStyle(Halo.text.opacity(0.85))
+                        Spacer()
+                        Circle().fill(Halo.coral).frame(width: 7, height: 7).shadow(color: Halo.coral, radius: 5)
+                    }
                 }
                 Grid(horizontalSpacing: 8, verticalSpacing: family == .systemSmall ? 6 : 12) {
                     ForEach(rows, id: \.self) { row in
@@ -107,8 +109,8 @@ struct FavoritesWidgetView: View {
 
     private func message(_ text: String, systemImage: String) -> some View {
         VStack(spacing: 8) {
-            Image(systemName: systemImage).font(.title2).widgetAccentable()
-            Text(text).font(.caption).multilineTextAlignment(.center).foregroundStyle(.secondary)
+            Image(systemName: systemImage).font(.title2).foregroundStyle(Halo.lilac).widgetAccentable()
+            Text(text).font(.halo(13)).multilineTextAlignment(.center).foregroundStyle(Halo.text.opacity(0.85))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -123,23 +125,23 @@ struct FriendButton: View {
         Button(intent: SendThoughtIntent(friendId: friend.id)) {
             VStack(spacing: 4) {
                 ZStack {
-                    Circle().fill(friend.color.gradient)
+                    Circle().fill(status?.kind == .sent ? Halo.coral : Halo.color(for: friend.id))
                         .widgetAccentable()
                     Group {
                         switch status?.kind {
                         case .sent: Image(systemName: "checkmark")
                         case .cooldown: Image(systemName: "hourglass")
                         case .failed: Image(systemName: "exclamationmark")
-                        case nil: Text(friend.initial)
+                        case nil: Text(Halo.initials(friend.name))
                         }
                     }
-                    .font(.system(compact ? .title3 : .title2, design: .rounded).weight(.bold))
-                    .foregroundStyle(.white)
+                    .font(.halo(compact ? 15 : 17, .semibold))
+                    .foregroundStyle(Halo.ink)
                     .contentTransition(.symbolEffect(.replace))
                 }
                 .frame(width: compact ? 42 : 50, height: compact ? 42 : 50)
-                Text(label).font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
-                    .foregroundStyle(status == nil ? .primary : .secondary)
+                Text(label).font(.halo(11, .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                    .foregroundStyle(status == nil ? Halo.text : Halo.coralSoft)
             }
             .frame(maxWidth: .infinity)
         }
@@ -158,18 +160,26 @@ struct FriendButton: View {
 }
 
 extension FavoriteFriend {
-    var initial: String { name.first.map { String($0).uppercased() } ?? "?" }
-
-    /// A stable colour per friend, so each one is easy to spot.
-    var color: Color {
-        let hue = Double(id.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF } % 360) / 360
-        return Color(hue: hue, saturation: 0.55, brightness: 0.85)
-    }
-
     static let samples = [
         FavoriteFriend(id: "1", name: "Maman"), FavoriteFriend(id: "2", name: "Léa"),
         FavoriteFriend(id: "3", name: "Hugo"), FavoriteFriend(id: "4", name: "Sam"),
     ]
+}
+
+/// Night background with two soft glows, like the app.
+struct HaloWidgetBackground: View {
+    var body: some View {
+        ZStack {
+            Halo.ink
+            GeometryReader { geo in
+                Circle().fill(Halo.lilac).frame(width: geo.size.width * 0.7)
+                    .position(x: geo.size.width * 0.15, y: geo.size.height * 0.1).opacity(0.45)
+                Circle().fill(Halo.coral).frame(width: geo.size.width * 0.5)
+                    .position(x: geo.size.width * 0.95, y: geo.size.height * 0.95).opacity(0.4)
+            }
+            .blur(radius: 40)
+        }
+    }
 }
 
 #Preview(as: .systemMedium) {

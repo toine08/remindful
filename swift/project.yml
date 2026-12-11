@@ -23,6 +23,7 @@ targets:
       properties:
         UIBackgroundModes: [remote-notification]
         RemindfulAPIBaseURL: $(REMINDFUL_API_BASE_URL)
+        UIAppFonts: [BricolageGrotesque-Regular.ttf, BricolageGrotesque-SemiBold.ttf, BricolageGrotesque-ExtraBold.ttf]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: xyz.togido.remindfulapp
@@ -45,6 +46,7 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
         RemindfulAPIBaseURL: $(REMINDFUL_API_BASE_URL)
+        UIAppFonts: [BricolageGrotesque-Regular.ttf, BricolageGrotesque-SemiBold.ttf, BricolageGrotesque-ExtraBold.ttf]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: xyz.togido.remindfulapp.widget
