@@ -22,10 +22,15 @@
     // Every signed-in request: per user.
     { "name": "API_LIMITER", "namespace_id": "1002", "simple": { "limit": 120, "period": 60 } },
     // Friend requests and thoughts (they notify someone else): per user.
-    { "name": "WRITE_LIMITER", "namespace_id": "1003", "simple": { "limit": 20, "period": 60 } }
+    { "name": "WRITE_LIMITER", "namespace_id": "1003", "simple": { "limit": 20, "period": 60 } },
+    // Login codes: per e-mail address (sending and verifying are counted separately).
+    { "name": "EMAIL_LIMITER", "namespace_id": "1004", "simple": { "limit": 3, "period": 60 } }
   ],
   "vars": {
-    "APNS_BUNDLE_ID": "xyz.togido.remindfulapp"
+    "APNS_BUNDLE_ID": "xyz.togido.remindfulapp",
+    // Sender of login codes. Its domain must be verified with the e-mail provider.
+    "EMAIL_FROM": ""
   }
-  // Secrets (wrangler secret put ...): SESSION_SECRET, APNS_KEY_ID, APNS_TEAM_ID, APNS_PRIVATE_KEY
+  // Secrets (wrangler secret put ...): SESSION_SECRET, APNS_KEY_ID, APNS_TEAM_ID, APNS_PRIVATE_KEY,
+  // RESEND_API_KEY (if e-mail codes go through Resend)
 }

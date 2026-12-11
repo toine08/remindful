@@ -7,12 +7,15 @@ import { createApp } from "../src/app";
 import type { Bindings } from "../src/env";
 
 const pushes: { env: string; token: string; payload: any }[] = [];
+const mails: { to: string; subject: string; text: string }[] = [];
+let mailFails = false;
 const NONCE = "test-nonce-0123456789";
 const app = createApp({
   verifyApple: async (t, _bundle, nonce) => {
     if (!t.startsWith("apple:") || nonce !== NONCE) throw new Error("bad");
     return t.slice(6);
   },
+  mailer: () => async (m) => { if (mailFails) throw new Error("smtp down"); mails.push(m); },
   sender: () => async (env, token, payload) => {
     pushes.push({ env, token, payload });
     return token.startsWith("dead") ? { ok: false, status: 410, reason: "Unregistered" } : { ok: true };
@@ -66,7 +69,7 @@ before(async () => {
     API_LIMITER: fakeLimiter(1000),
     WRITE_LIMITER: writeLimiter,
   };
-  for (const t of ["notifications", "friendships", "device_tokens", "sessions", "users"]) await env.DB.exec(`delete from ${t}`);
+  for (const t of ["notifications", "friendships", "device_tokens", "sessions", "login_codes", "users"]) await env.DB.exec(`delete from ${t}`);
 });
 after(() => proxy.dispose());
 
@@ -194,4 +197,76 @@ test("input validation, headers, rate limits", async () => {
   assert.equal((await call("POST", "/friends", fay.token, { username: "alice" })).status, 429);
   assert.equal((await call("GET", "/friends", fay.token)).status, 200, "reads are not write-limited");
   env.WRITE_LIMITER = writeLimiter;
+});
+
+const codeIn = (to: string) => {
+  const m = [...mails].reverse().find((x) => x.to === to);
+  return m!.text.match(/(\d{3}) (\d{3})/)!.slice(1).join("");
+};
+const otherCode = (c: string) => String((Number(c) + 1) % 1_000_000).padStart(6, "0");
+
+test("e-mail code: sign in, single use, attempts, expiry, enumeration, limits", async () => {
+  // Start always answers 204, and normalises the address.
+  assert.equal((await call("POST", "/auth/email/start", undefined, { email: "  Dana@Example.com " })).status, 204);
+  assert.equal(mails.at(-1)!.to, "dana@example.com");
+  assert.equal((await call("POST", "/auth/email/start", undefined, { email: "not-an-email" })).status, 400);
+  assert.equal((await call("POST", "/auth/email/start", undefined, { email: "a@b.co", extra: 1 })).status, 400);
+  const stored = await env.DB.prepare("select * from login_codes").all();
+  assert.ok(!JSON.stringify(stored.results).includes("dana@example.com"), "address not stored in clear");
+  assert.ok(!JSON.stringify(stored.results).includes(codeIn("dana@example.com")), "code not stored in clear");
+
+  // Wrong code, then right code: signed in, new account without username.
+  const code = codeIn("dana@example.com");
+  assert.equal((await call("POST", "/auth/email/verify", undefined, { email: "dana@example.com", code: otherCode(code) })).status, 401);
+  const ok = await call("POST", "/auth/email/verify", undefined, { email: "DANA@example.com", code });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.user.username, null);
+  assert.equal((await call("GET", "/me", ok.body.token)).status, 200);
+
+  // Single use.
+  assert.equal((await call("POST", "/auth/email/verify", undefined, { email: "dana@example.com", code })).status, 401);
+
+  // Same address again: same account.
+  await call("POST", "/auth/email/start", undefined, { email: "dana@example.com" });
+  const again = await call("POST", "/auth/email/verify", undefined, { email: "dana@example.com", code: codeIn("dana@example.com") });
+  assert.equal(again.body.user.id, ok.body.user.id);
+
+  // A new request replaces the old code.
+  await call("POST", "/auth/email/start", undefined, { email: "eve@example.com" });
+  const first = codeIn("eve@example.com");
+  await call("POST", "/auth/email/start", undefined, { email: "eve@example.com" });
+  const second = codeIn("eve@example.com");
+  if (first !== second) {
+    assert.equal((await call("POST", "/auth/email/verify", undefined, { email: "eve@example.com", code: first })).status, 401);
+  }
+
+  // 5 guesses per code: the 6th is refused even with the right code.
+  await call("POST", "/auth/email/start", undefined, { email: "finn@example.com" });
+  const fc = codeIn("finn@example.com");
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await call("POST", "/auth/email/verify", undefined, { email: "finn@example.com", code: otherCode(fc) })).status, 401);
+  }
+  assert.equal((await call("POST", "/auth/email/verify", undefined, { email: "finn@example.com", code: fc })).status, 401);
+
+  // Expired code.
+  await call("POST", "/auth/email/start", undefined, { email: "gus@example.com" });
+  await env.DB.prepare("update login_codes set expires_at = ? where 1").bind(Date.now() - 1).run();
+  assert.equal((await call("POST", "/auth/email/verify", undefined, { email: "gus@example.com", code: codeIn("gus@example.com") })).status, 401);
+
+  // Code for one address doesn't work for another.
+  await call("POST", "/auth/email/start", undefined, { email: "hal@example.com" });
+  assert.equal((await call("POST", "/auth/email/verify", undefined, { email: "ivy@example.com", code: codeIn("hal@example.com") })).status, 401);
+
+  // Rate limit per address.
+  env.EMAIL_LIMITER = fakeLimiter(0);
+  assert.equal((await call("POST", "/auth/email/start", undefined, { email: "jo@example.com" })).status, 429);
+  env.EMAIL_LIMITER = undefined;
+
+  // Provider failure: no dangling code, clear error.
+  mailFails = true;
+  assert.equal((await call("POST", "/auth/email/start", undefined, { email: "kim@example.com" })).status, 502);
+  mailFails = false;
+  const kim = await env.DB.prepare("select count(*) as n from login_codes where email_hash = ?")
+    .bind(await (await import("../src/emailLogin")).emailHash("kim@example.com")).first("n");
+  assert.equal(kim, 0);
 });
