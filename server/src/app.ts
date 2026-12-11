@@ -1,15 +1,17 @@
 import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
+import { bodyLimit } from "hono/body-limit";
+import { secureHeaders } from "hono/secure-headers";
 import { z } from "zod";
 import type { Bindings } from "./env";
-import { createSession, readSession, verifyAppleIdentityToken } from "./auth";
+import { readSession, SESSION_DAYS, signSession, verifyAppleIdentityToken } from "./auth";
 import { apnsSender, type Sender } from "./apns";
 import { pushToUser } from "./push";
 
-type AppEnv = { Bindings: Bindings; Variables: { userId: string } };
+type AppEnv = { Bindings: Bindings; Variables: { userId: string; sessionId: string } };
 type C = Context<AppEnv>;
 export type Deps = {
-  verifyApple?: (identityToken: string, bundleId: string) => Promise<string>;
+  verifyApple?: (identityToken: string, bundleId: string, rawNonce: string) => Promise<string>;
   sender?: (env: Bindings) => Sender | null;
 };
 
@@ -17,9 +19,29 @@ type Named = { username: string | null; first_name: string | null };
 const displayName = (u: Named | null) => u?.first_name || u?.username || "Quelqu'un";
 
 const parse = async <T>(c: C, schema: z.ZodType<T>): Promise<T> => {
+  if (!c.req.header("content-type")?.toLowerCase().startsWith("application/json")) {
+    throw new HTTPException(415, { message: "Expected application/json" });
+  }
+  // strict(): unknown fields are refused rather than silently ignored.
   const r = schema.safeParse(await c.req.json().catch(() => null));
   if (!r.success) throw new HTTPException(400, { message: "Invalid body" });
   return r.data;
+};
+
+// Shared input rules. Everything a client sends is bounded.
+const Id = z.uuid();
+const Username = z.string().trim().toLowerCase().regex(/^[a-z0-9_.]{3,24}$/);
+const Name = z.string().trim().min(1).max(50);
+const DeviceToken = z.string().regex(/^[0-9a-f]{64,200}$/i);
+const param = (c: C, name: string) => {
+  const r = Id.safeParse(c.req.param(name));
+  if (!r.success) throw new HTTPException(404, { message: "Not found" });
+  return r.data;
+};
+
+/** Counts one hit for `key` on a Workers rate limiter; 429 once the limit is reached. No-op if the binding is absent. */
+const limit = async (rl: RateLimit | undefined, key: string) => {
+  if (rl && !(await rl.limit({ key })).success) throw new HTTPException(429, { message: "rate_limited" });
 };
 
 export function createApp(deps: Deps = {}) {
@@ -36,13 +58,32 @@ export function createApp(deps: Deps = {}) {
 
   const app = new Hono<AppEnv>();
 
+  // Native-app API: no CORS on purpose, so browsers on other sites can't read responses.
+  // Tokens travel in the Authorization header (never cookies), so CSRF doesn't apply.
+  app.use("*", secureHeaders({
+    contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
+    strictTransportSecurity: "max-age=63072000; includeSubDomains",
+    crossOriginResourcePolicy: "same-origin",
+  }));
+  app.use("*", async (c, next) => {
+    await next();
+    c.header("Cache-Control", "no-store"); // responses are per user and may hold tokens
+  });
+  app.use("*", bodyLimit({
+    maxSize: 8 * 1024,
+    onError: (c) => c.json({ error: "Body too large" }, 413),
+  }));
+
+  app.notFound((c) => c.json({ error: "not_found" }, 404));
+
   app.onError((err, c) => {
     if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
     const msg = String((err as Error).message ?? "");
     if (msg.includes("not_friends")) return c.json({ error: "not_friends" }, 403);
     if (msg.includes("cooldown")) return c.json({ error: "cooldown" }, 429);
     if (msg.includes("UNIQUE constraint failed")) return c.json({ error: "already_exists" }, 409);
-    console.error(err);
+    // Log the error type and message only: never request bodies, headers or tokens.
+    console.error("unhandled", (err as Error).name, msg.slice(0, 200));
     return c.json({ error: "server_error" }, 500);
   });
 
@@ -50,13 +91,15 @@ export function createApp(deps: Deps = {}) {
 
   // ---- Sign in with Apple ----
   app.post("/auth/apple", async (c) => {
-    const { identityToken, firstName, lastName } = await parse(c, z.object({
-      identityToken: z.string(),
-      firstName: z.string().max(50).optional(),
-      lastName: z.string().max(50).optional(),
+    await limit(c.env.AUTH_LIMITER, `auth:${c.req.header("cf-connecting-ip") ?? "unknown"}`);
+    const { identityToken, nonce, firstName, lastName } = await parse(c, z.strictObject({
+      identityToken: z.string().min(1).max(4096),
+      nonce: z.string().min(16).max(128),
+      firstName: Name.optional(),
+      lastName: Name.optional(),
     }));
     let sub: string;
-    try { sub = await verifyApple(identityToken, c.env.APNS_BUNDLE_ID); }
+    try { sub = await verifyApple(identityToken, c.env.APNS_BUNDLE_ID, nonce); }
     catch { throw new HTTPException(401, { message: "Invalid Apple token" }); }
     // Apple only sends the name on the very first sign-in, so keep the one we already have.
     const user = await c.env.DB.prepare(
@@ -66,16 +109,46 @@ export function createApp(deps: Deps = {}) {
          last_name  = coalesce(users.last_name, excluded.last_name)
        returning id, username, first_name, last_name`,
     ).bind(crypto.randomUUID(), sub, firstName ?? null, lastName ?? null).first<{ id: string }>();
-    return c.json({ token: await createSession(user!.id, c.env.SESSION_SECRET), user });
+    const sessionId = crypto.randomUUID();
+    const now = Date.now();
+    await c.env.DB.batch([
+      c.env.DB.prepare("delete from sessions where user_id = ? and expires_at < ?").bind(user!.id, now),
+      c.env.DB.prepare("insert into sessions (id, user_id, expires_at) values (?, ?, ?)")
+        .bind(sessionId, user!.id, now + SESSION_DAYS * 86_400_000),
+    ]);
+    return c.json({ token: await signSession(user!.id, sessionId, c.env.SESSION_SECRET), user });
   });
 
   // ---- Everything below needs a session ----
   app.use("/*", async (c, next) => {
     const h = c.req.header("authorization");
-    if (!h?.startsWith("Bearer ")) throw new HTTPException(401, { message: "Missing token" });
-    try { c.set("userId", await readSession(h.slice(7), c.env.SESSION_SECRET)); }
+    if (!h?.startsWith("Bearer ") || h.length > 2048) throw new HTTPException(401, { message: "Missing token" });
+    let s: { userId: string; sessionId: string };
+    try { s = await readSession(h.slice(7), c.env.SESSION_SECRET); }
     catch { throw new HTTPException(401, { message: "Invalid token" }); }
+    // The session must still exist (not signed out, account not deleted) and belong to this user.
+    const live = await c.env.DB.prepare("select 1 from sessions where id = ? and user_id = ? and expires_at > ?")
+      .bind(s.sessionId, s.userId, Date.now()).first();
+    if (!live) throw new HTTPException(401, { message: "Invalid token" });
+    c.set("userId", s.userId);
+    c.set("sessionId", s.sessionId);
+    await limit(c.env.API_LIMITER, `api:${s.userId}`);
+    // Actions that notify someone else get a tighter budget, against spam.
+    if (c.req.method === "POST" && (c.req.path === "/friends" || c.req.path === "/thoughts")) {
+      await limit(c.env.WRITE_LIMITER, `write:${s.userId}`);
+    }
     await next();
+  });
+
+  // Signs this device out: revokes its session and, if given, stops pushes to its token.
+  app.post("/auth/logout", async (c) => {
+    const { deviceToken } = await parse(c, z.strictObject({ deviceToken: DeviceToken.optional() }));
+    const stmts = [c.env.DB.prepare("delete from sessions where id = ?").bind(c.get("sessionId"))];
+    if (deviceToken) {
+      stmts.push(c.env.DB.prepare("delete from device_tokens where token = ? and user_id = ?").bind(deviceToken, c.get("userId")));
+    }
+    await c.env.DB.batch(stmts);
+    return c.body(null, 204);
   });
 
   app.get("/me", async (c) => {
@@ -86,11 +159,12 @@ export function createApp(deps: Deps = {}) {
   });
 
   app.patch("/me", async (c) => {
-    const body = await parse(c, z.object({
-      username: z.string().regex(/^[a-z0-9_.]{3,24}$/).optional(),
-      firstName: z.string().max(50).nullable().optional(),
-      lastName: z.string().max(50).nullable().optional(),
+    const body = await parse(c, z.strictObject({
+      username: Username.optional(),
+      firstName: Name.nullable().optional(),
+      lastName: Name.nullable().optional(),
     }));
+    // Column names come from this fixed list only; values are always bound parameters.
     const cols: [string, string | null | undefined][] = [
       ["username", body.username], ["first_name", body.firstName], ["last_name", body.lastName],
     ];
@@ -111,8 +185,8 @@ export function createApp(deps: Deps = {}) {
 
   // ---- Devices (APNs tokens) ----
   app.put("/devices", async (c) => {
-    const { token, environment } = await parse(c, z.object({
-      token: z.string().regex(/^[0-9a-f]{64,200}$/i),
+    const { token, environment } = await parse(c, z.strictObject({
+      token: DeviceToken.transform((t) => t.toLowerCase()),
       environment: z.enum(["sandbox", "production"]),
     }));
     await c.env.DB.prepare(
@@ -123,9 +197,10 @@ export function createApp(deps: Deps = {}) {
     return c.body(null, 204);
   });
 
-  app.delete("/devices/:token", async (c) => {
-    await c.env.DB.prepare("delete from device_tokens where token = ? and user_id = ?")
-      .bind(c.req.param("token"), c.get("userId")).run();
+  // The token goes in the body, not the URL, so it never lands in request logs.
+  app.delete("/devices", async (c) => {
+    const { token } = await parse(c, z.strictObject({ token: DeviceToken.transform((t) => t.toLowerCase()) }));
+    await c.env.DB.prepare("delete from device_tokens where token = ? and user_id = ?").bind(token, c.get("userId")).run();
     return c.body(null, 204);
   });
 
@@ -145,9 +220,9 @@ export function createApp(deps: Deps = {}) {
 
   app.post("/friends", async (c) => {
     const me = c.get("userId");
-    const { username } = await parse(c, z.object({ username: z.string() }));
+    const { username } = await parse(c, z.strictObject({ username: Username }));
     const other = await c.env.DB.prepare("select id from users where username = ? and id <> ?")
-      .bind(username.toLowerCase(), me).first<{ id: string }>();
+      .bind(username, me).first<{ id: string }>();
     if (!other) throw new HTTPException(404, { message: "User not found" });
     const id = crypto.randomUUID();
     await c.env.DB.batch([
@@ -164,7 +239,7 @@ export function createApp(deps: Deps = {}) {
     const me = c.get("userId");
     const f = await c.env.DB.prepare(
       "update friendships set state = 'accepted' where id = ? and receiver = ? and state = 'pending' returning requester",
-    ).bind(c.req.param("id"), me).first<{ requester: string }>();
+    ).bind(param(c, "id"), me).first<{ requester: string }>();
     if (!f) throw new HTTPException(404, { message: "No pending request" });
     await c.env.DB.prepare("insert into notifications (id, sender_id, receiver_id, type) values (?, ?, ?, 'friend_accepted')")
       .bind(crypto.randomUUID(), me, f.requester).run();
@@ -177,14 +252,18 @@ export function createApp(deps: Deps = {}) {
   app.delete("/friends/:id", async (c) => {
     const me = c.get("userId");
     await c.env.DB.prepare("delete from friendships where id = ?1 and ?2 in (requester, receiver)")
-      .bind(c.req.param("id"), me).run();
+      .bind(param(c, "id"), me).run();
     return c.body(null, 204);
   });
 
   // ---- "Thinking of you" ----
   app.post("/thoughts", async (c) => {
     const me = c.get("userId");
-    const { to, message } = await parse(c, z.object({ to: z.uuid(), message: z.string().trim().max(140).optional() }));
+    const { to, message } = await parse(c, z.strictObject({
+      to: Id,
+      // No control characters: the text ends up on someone else's lock screen.
+      message: z.string().trim().max(140).regex(/^[^\p{Cc}]*$/u).optional(),
+    }));
     const n = await c.env.DB.prepare(
       "insert into notifications (id, sender_id, receiver_id, type, body) values (?, ?, ?, 'thought', ?) returning id, sent_at",
     ).bind(crypto.randomUUID(), me, to, message || null).first<{ id: string }>();

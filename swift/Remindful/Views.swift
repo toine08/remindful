@@ -1,4 +1,5 @@
 import AuthenticationServices
+import CryptoKit
 import SwiftUI
 
 struct RootView: View {
@@ -22,6 +23,9 @@ struct RootView: View {
 
 struct SignInView: View {
     @Environment(AppState.self) private var state
+    /// Fresh random value per attempt. Apple signs its SHA-256 into the identity token and the API
+    /// checks it, so an intercepted token can't be replayed.
+    @State private var rawNonce = ""
 
     var body: some View {
         VStack(spacing: 24) {
@@ -32,6 +36,8 @@ struct SignInView: View {
                 .multilineTextAlignment(.center).foregroundStyle(.secondary)
             Spacer()
             SignInWithAppleButton(.continue) { req in
+                rawNonce = Self.makeNonce()
+                req.nonce = Self.sha256(rawNonce)
                 req.requestedScopes = [.fullName]
             } onCompletion: { result in
                 Task { await handle(result) }
@@ -52,10 +58,21 @@ struct SignInView: View {
                   let data = cred.identityToken, let jwt = String(data: data, encoding: .utf8) else { return }
             do {
                 let user = try await API.shared.signInWithApple(
-                    identityToken: jwt, firstName: cred.fullName?.givenName, lastName: cred.fullName?.familyName)
+                    identityToken: jwt, nonce: rawNonce,
+                    firstName: cred.fullName?.givenName, lastName: cred.fullName?.familyName)
                 await state.signedIn(user)
             } catch { state.error = error.localizedDescription }
         }
+    }
+
+    /// 32 random bytes as hex. SystemRandomNumberGenerator is cryptographically secure on Apple platforms.
+    private static func makeNonce() -> String {
+        var rng = SystemRandomNumberGenerator()
+        return (0..<32).map { _ in String(format: "%02x", UInt8.random(in: 0...255, using: &rng)) }.joined()
+    }
+
+    private static func sha256(_ s: String) -> String {
+        SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 }
 

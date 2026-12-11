@@ -40,7 +40,8 @@ enum APIError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .http(403, "not_friends"): "Vous n'êtes pas encore amis."
-        case .http(429, _): "Tu viens déjà d'y penser, réessaie dans quelques minutes 🙂"
+        case .http(429, "cooldown"): "Tu viens déjà d'y penser, réessaie dans quelques minutes 🙂"
+        case .http(429, _): "Doucement 🙂 Réessaie dans une minute."
         case .http(404, _): "Introuvable."
         case .http(409, _): "Ça existe déjà (pseudo pris ou demande déjà envoyée)."
         case .http(_, let msg): "Erreur : \(msg)"
@@ -83,8 +84,8 @@ actor API {
 
     // Auth
     struct AuthResponse: Decodable { let token: String; let user: User }
-    func signInWithApple(identityToken: String, firstName: String?, lastName: String?) async throws -> User {
-        var body: [String: Any] = ["identityToken": identityToken]
+    func signInWithApple(identityToken: String, nonce: String, firstName: String?, lastName: String?) async throws -> User {
+        var body: [String: Any] = ["identityToken": identityToken, "nonce": nonce]
         if let firstName { body["firstName"] = firstName }
         if let lastName { body["lastName"] = lastName }
         let r: AuthResponse = try await send("POST", "auth/apple", body: body)
@@ -94,6 +95,13 @@ actor API {
     func me() async throws -> User { try await send("GET", "me") }
     func setUsername(_ u: String) async throws -> User { try await send("PATCH", "me", body: ["username": u]) }
     func deleteAccount() async throws { let _: Empty = try await send("DELETE", "me"); setToken(nil) }
+    /// Revokes this device's session on the server and stops pushes to it.
+    func signOut(deviceToken: String?) async {
+        var body: [String: Any] = [:]
+        if let deviceToken { body["deviceToken"] = deviceToken }
+        let _: Empty? = try? await send("POST", "auth/logout", body: body)
+        setToken(nil)
+    }
 
     // Push
     func registerDevice(token: String, environment: String) async throws {
