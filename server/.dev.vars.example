@@ -1,0 +1,6 @@
+# Copy to .dev.vars for `npm run dev`. Never commit .dev.vars or the .p8 key.
+SESSION_SECRET=generate-with-openssl-rand-hex-32
+APNS_KEY_ID=
+APNS_TEAM_ID=
+# Contents of AuthKey_XXXX.p8, newlines written as \n
+APNS_PRIVATE_KEY=

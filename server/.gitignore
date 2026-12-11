@@ -1,7 +1,5 @@
 node_modules/
-dist/
-.env
-backups/
+.wrangler/
+.dev.vars
 *.p8
-!.env.example
 !test/

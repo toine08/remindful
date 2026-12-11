@@ -1,12 +1,12 @@
-# Remindful API
+# Remindful API (Cloudflare Workers + D1)
 
-Small backend for the Remindful iOS app: Sign in with Apple, friends, "thinking of you"
-notifications sent straight to Apple Push Notification service (APNs). Runs on any VPS with Docker.
+Backend for the Remindful iOS app: Sign in with Apple, friends, "thinking of you"
+notifications sent straight to Apple Push Notification service (APNs). Free at this
+app's size on Cloudflare's free plan, with no server to maintain.
 
 - `src/app.ts`: HTTP routes (Hono)
-- `src/apns.ts`: APNs over HTTP/2 with the .p8 key
-- `db/*.sql`: schema, applied on startup by `src/migrate.ts`
-- `docker-compose.yml`: Postgres + API + Caddy (HTTPS) + daily backups
+- `src/apns.ts`: APNs with the .p8 key, through the Workers `fetch`
+- `migrations/`: D1 (SQLite) schema. The database enforces "friends only" and the 10-minute cooldown.
 
 ## Routes
 
@@ -32,20 +32,23 @@ Xcode debug builds get **sandbox** APNs tokens; TestFlight and App Store builds 
 **production** tokens. Sending to the wrong Apple server fails with `BadDeviceToken`.
 The app sends its environment with each token, and the API uses the matching server.
 
-## Deploy on the VPS
-
-Point the domain's DNS A record at the VPS and open ports 80 and 443 first.
-
-```sh
-git clone https://github.com/toine08/remindful && cd remindful/server
-cp .env.example .env   # fill it in
-docker compose up -d --build
-curl https://$API_DOMAIN/health
-```
-
-## Develop and test locally
+## Deploy
 
 ```sh
 npm install
-DATABASE_URL=postgres://... npm test   # needs an empty Postgres database (it is wiped)
+npx wrangler login
+npx wrangler d1 create remindful          # copy the database_id into wrangler.jsonc
+# set APNS_BUNDLE_ID in wrangler.jsonc to the app's bundle id
+npx wrangler secret put SESSION_SECRET    # e.g. output of: openssl rand -hex 32
+npx wrangler secret put APNS_KEY_ID
+npx wrangler secret put APNS_TEAM_ID
+npx wrangler secret put APNS_PRIVATE_KEY < AuthKey_XXXX.p8
+npm run deploy                            # applies migrations, then deploys
+```
+
+## Develop and test
+
+```sh
+cp .dev.vars.example .dev.vars && npm run dev   # local Worker + local D1
+npm test                                        # integration test on a local D1, fake Apple + fake APNs
 ```
