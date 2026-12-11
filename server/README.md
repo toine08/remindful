@@ -83,4 +83,5 @@ Set `EMAIL_FROM` in `wrangler.jsonc` (for example `Remindful <login@yourdomain>`
   Sending to any address needs the Workers Paid plan; the free plan only reaches your verified addresses.
 
 Without either, `/auth/email/start` answers 503 and Sign in with Apple keeps working.
-Codes are stored only as HMAC hashes, addresses in `login_codes` only as SHA-256.
+Codes are stored only as HMAC hashes (key: `LOGIN_CODE_SECRET`, set it with `wrangler secret put`), addresses only as SHA-256.
+Each address gets at most 10 codes and 20 wrong guesses per day.
